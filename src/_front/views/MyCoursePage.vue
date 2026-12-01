@@ -49,7 +49,13 @@
                 <div class="pd-player" data-reveal>
                     <!-- video -->
                     <div class="pd-video">
-                        <template v-if="currentLesson && currentLesson.video_id">
+                        <div v-if="lessonsLoading || lessonsLoadFailed" class="pd-video__loading">
+                            <span role="status">{{ lessonsLoading ? 'Загрузка уроков…' : 'Не удалось загрузить уроки.' }}</span>
+                            <div v-if="lessonsLoadFailed" class="pd-video__loading-actions">
+                                <button type="button" class="pd-video__retry" @click="loadLessons()">Повторить загрузку</button>
+                            </div>
+                        </div>
+                        <template v-else-if="currentLesson && currentLesson.video_id">
                             <template v-if="videoStarted">
                                 <!-- Нативный <video> для VOD — ТОЛЬКО за флагом (?vod=1 / localStorage 'mg_vod'); при любом сбое автооткат на iframe ниже. -->
                                 <!-- Готовность = loadedmetadata | loadeddata | canplay (на iOS Safari по мобильным данным loadeddata/canplay до play могут не прийти — loadedmetadata приходит). preload=metadata. -->
@@ -91,7 +97,7 @@
                                 </button>
                             </li>
                         </ul>
-                        <p v-if="!lessons.length" class="pd-lessons__empty">В этом курсе пока нет уроков.</p>
+                        <p v-if="!lessonsLoading && !lessonsLoadFailed && !lessons.length" class="pd-lessons__empty">В этом курсе пока нет уроков.</p>
                     </aside>
                 </div>
 
@@ -227,6 +233,8 @@ const userCourseId = ref(null); // seed for the certificate № (fallback: cours
 const certEl = ref(null);       // CourseCertificate instance → .root DOM node for html2canvas
 const certBusy = ref(false);
 const lessons = ref([]);
+const lessonsLoading = ref(false);
+const lessonsLoadFailed = ref(false);
 const currentLessonId = ref(null);
 const videoStarted = ref(false);
 const videoLoaded = ref(false);   // iframe fired @load — until then show a spinner (slow/stalled PeerTube embed on mobile)
@@ -516,19 +524,7 @@ async function load() {
         const { data: au } = await __mgTrace.wait(4, () => (sb.from('users').select('id, "Name", "Photo"').eq('id', course.value.owner).limit(1)));
         author.value = au?.[0] || null;
     }
-    const lids = course.value.Less_Id || [];
-    if (lids.length) {
-        const { data: ls } = await __mgTrace.wait(5, () => (sb.from('lessons').select('id, "Title", "Descr", "File", video_id, ban_list').in('id', lids)));
-        const byId = Object.fromEntries((ls || []).map((l) => [l.id, l]));
-        // Enforce per-lesson bans: a user in a lesson's ban_list must NOT see it (the WeWeb viewer did
-        // `not(contains(ban_list, user.id))`). Skipping this was an access regression — banned users
-        // regained the content they'd been removed from.
-        lessons.value = lids
-            .map((lid) => byId[lid])
-            .filter(Boolean)
-            .filter((l) => !(Array.isArray(l.ban_list) && l.ban_list.includes(myId.value)));
-    }
-    if (lessons.value.length) selectLesson(lessons.value[0].id);
+    await loadLessons((query) => __mgTrace.wait(5, query));
 
     loading.value = false; __mgTrace.ready();
     await __mgTrace.wait(6, () => (nextTick()));
@@ -538,6 +534,32 @@ async function load() {
     loadCheatsheet(course.value.id);
 
     });
+}
+
+async function loadLessons(wait = (query) => query()) {
+    const lids = course.value.Less_Id || [];
+    if (!lids.length || lessonsLoading.value) return;
+
+    lessonsLoading.value = true;
+    lessonsLoadFailed.value = false;
+    try {
+        const { data: ls, error } = await wait(() => sb.from('lessons').select('id, "Title", "Descr", "File", video_id, ban_list').in('id', lids));
+        if (error) throw error;
+        const byId = Object.fromEntries((ls || []).map((l) => [l.id, l]));
+        // Enforce per-lesson bans: a user in a lesson's ban_list must NOT see it (the WeWeb viewer did
+        // `not(contains(ban_list, user.id))`). Skipping this was an access regression — banned users
+        // regained the content they'd been removed from.
+        lessons.value = lids
+            .map((lid) => byId[lid])
+            .filter(Boolean)
+            .filter((l) => !(Array.isArray(l.ban_list) && l.ban_list.includes(myId.value)));
+    } catch {
+        lessonsLoadFailed.value = true;
+        return;
+    } finally {
+        lessonsLoading.value = false;
+    }
+    if (!currentLesson.value && lessons.value.length) selectLesson(lessons.value[0].id);
 }
 
 // Stall watchdog: if the embed iframe hasn't fired @load within VIDEO_STALL_MS after the user hit

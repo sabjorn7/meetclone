@@ -20,20 +20,36 @@
 -->
 <template>
     <main class="pd" :class="{ 'is-ready': ready }">
-        <header class="pd-hero">
+        <section v-if="inviteHash" class="pd-hero">
+            <div class="pd-wrap">
+                <h1 class="pd-hero__title">{{ inviteTitle || 'Приглашение в групповой чат' }}</h1>
+                <p v-if="inviteLoading" class="pd-hero__sub" role="status">Загружаем приглашение…</p>
+                <p v-if="inviteError" class="pd-hero__sub" role="alert">{{ inviteError }}</p>
+                <div class="pd-invite__actions">
+                    <template v-if="inviteTitle">
+                        <button v-if="inviteUser" class="pd-btn" type="button" :disabled="inviteJoining" @click="joinInvite">
+                            {{ inviteJoining ? 'Вступаем…' : 'Вступить' }}
+                        </button>
+                        <a v-else class="pd-btn" :href="chatInviteHref(inviteToken, '/login/')">Войти, чтобы вступить</a>
+                    </template>
+                    <a class="pd-btn pd-btn--ghost" href="/chats/">К чатам</a>
+                </div>
+            </div>
+        </section>
+        <header v-else class="pd-hero">
             <div class="pd-wrap">
                 <h1 class="pd-hero__title" data-reveal>Чаты</h1>
                 <p class="pd-hero__sub" data-reveal>Личные сообщения и группы с преподавателями и участниками сообщества.</p>
             </div>
         </header>
 
-        <section v-if="!myId" class="pd-section">
+        <section v-if="!inviteHash && !myId" class="pd-section">
             <div class="pd-wrap">
                 <p>Для просмотра чатов необходимо войти в аккаунт. Если вы уже вошли, дождитесь восстановления сессии.</p>
                 <a href="/login">Войти</a>
             </div>
         </section>
-        <section v-else class="pd-section">
+        <section v-else-if="!inviteHash" class="pd-section">
             <div class="pd-wrap">
                 <div class="pd-chat" data-reveal>
                     <!-- ── LEFT: search + new group + my chats ─────────── -->
@@ -148,6 +164,9 @@
                                 <div class="pd-group__actions">
                                     <button v-if="isCreator(activeChat)" class="pd-btn pd-btn--sm" type="button" @click="openAdd">＋ Добавить</button>
                                     <template v-if="isCreator(activeChat)">
+                                        <button class="pd-btn pd-btn--sm pd-btn--ghost" type="button" :disabled="activeInvite?.busy" @click="shareInvite">
+                                            {{ activeInvite?.url ? 'Скопировать ссылку' : 'Пригласить по ссылке' }}
+                                        </button>
                                         <button v-if="confirmAction !== 'delete'" class="pd-btn pd-btn--sm pd-btn--danger" type="button" @click="confirmAction = 'delete'">Удалить группу</button>
                                         <span v-else class="pd-confirm">
                                             Удалить для всех?
@@ -164,6 +183,11 @@
                                         </span>
                                     </template>
                                 </div>
+                                <template v-if="isCreator(activeChat) && activeInvite">
+                                    <input v-if="activeInvite.url" class="pd-invite__url" type="text" readonly
+                                        aria-label="Ссылка-приглашение" :value="activeInvite.url" @focus="$event.target.select()" />
+                                    <span v-if="activeInvite.note" role="status">{{ activeInvite.note }}</span>
+                                </template>
                             </div>
 
                             <p v-if="modNote" class="pd-modnote">{{ modNote }}</p>
@@ -259,7 +283,7 @@
         </section>
 
         <!-- ── Create group / add participants modal ─────────────────── -->
-        <div v-if="pickMode" class="pd-modal" @click.self="closePick">
+        <div v-if="pickMode && !inviteHash" class="pd-modal" @click.self="closePick">
             <div class="pd-modal__panel" role="dialog" aria-modal="true">
                 <div class="pd-modal__head">
                     <b>{{ pickMode === 'create' ? 'Новая группа' : 'Добавить участников' }}</b>
@@ -321,6 +345,7 @@ import ChatLinkPreview from '@/_front/components/ChatLinkPreview.vue';
 import ChatMessageText from '@/_front/components/ChatMessageText.vue';
 import VoiceMessagePlayer from '@/_front/components/VoiceMessagePlayer.vue';
 import { encodeBlobToMp3 } from '@/_front/helpers/mp3Encode.js';
+import { chatInviteHref, chatInviteToken, isChatInviteHash } from '@/_front/helpers/chatInviteLink.js';
 
 const CHAT_COLS = 'id, user_1, user_2, users, read, sort_date, is_group, title, creator';
 const MSG_COLS = 'id, chat, text, creator, created_at, attachment_url, attachment_type, attachment_name, attachment_size';
@@ -330,6 +355,15 @@ const myId = ref(null);
 const myChats = ref([]);       // [{ id, user_1, user_2, users, read, sort_date, is_group, title, creator, preview }]
 const usersById = ref({});     // uuid -> { id, Name, Photo }
 const activeChat = ref(null);
+const inviteHash = computed(() => isChatInviteHash(route.hash));
+const inviteToken = computed(() => chatInviteToken(route.hash));
+const inviteTitle = ref('');
+const inviteUser = computed(() => readStoredSession()?.user?.id);
+const inviteError = ref('');
+const inviteLoading = ref(false);
+const inviteJoining = ref(false);
+const inviteShare = ref(null);
+const activeInvite = computed(() => inviteShare.value?.chatId === activeChat.value?.id ? inviteShare.value : null);
 const messages = ref([]);
 const text = ref('');
 
@@ -431,6 +465,52 @@ function showSender(m) { return isGroup(activeChat.value); }
 function senderHref(m) { return typeof m.creator === 'string' && m.creator ? `/profile_page?user=${encodeURIComponent(m.creator)}` : undefined; }
 // creator can remove anyone but self via this button-set; anyone can remove (leave) themselves.
 function canRemove(c, uid) { return uid === myId.value ? true : isCreator(c); }
+
+async function loadInvite(hash) {
+    inviteTitle.value = '';
+    inviteError.value = '';
+    inviteJoining.value = false;
+    const token = chatInviteToken(hash);
+    inviteLoading.value = !!token;
+    if (!token) {
+        inviteError.value = 'Ссылка-приглашение недействительна.';
+        return;
+    }
+
+    try {
+        const { data, error } = await getSupabase().rpc('preview_group_chat_invite', { p_token: token });
+        if (error) throw error;
+        if (route.hash !== hash) return;
+        if (data) inviteTitle.value = data;
+        else inviteError.value = 'Ссылка-приглашение недействительна.';
+    } catch {
+        if (route.hash === hash) inviteError.value = 'Не удалось загрузить приглашение. Обновите страницу.';
+    } finally {
+        if (route.hash === hash) inviteLoading.value = false;
+    }
+}
+
+async function joinInvite() {
+    if (!inviteToken.value || !inviteUser.value || inviteJoining.value) return;
+    const hash = route.hash;
+    inviteJoining.value = true;
+    inviteError.value = '';
+
+    try {
+        const { data, error } = await getSupabase().rpc('join_group_chat_invite', { p_token: inviteToken.value });
+        if (error) throw error;
+        if (route.hash !== hash) return;
+        if (data) window.location.replace(`/chats/?chat=${encodeURIComponent(data)}`);
+        else {
+            inviteTitle.value = '';
+            inviteError.value = 'Ссылка-приглашение недействительна.';
+        }
+    } catch {
+        if (route.hash === hash) inviteError.value = 'Не удалось вступить в группу. Попробуйте ещё раз.';
+    } finally {
+        if (route.hash === hash) inviteJoining.value = false;
+    }
+}
 
 async function load() {
     sb = getSupabase();
@@ -716,6 +796,32 @@ async function toggleBlock(uid) {
 }
 
 /* ── group operations (all mutate chats.users / chats.title) ─────────────── */
+async function shareInvite() {
+    const chat = activeChat.value;
+    if (!isGroup(chat) || !isCreator(chat) || activeInvite.value?.busy) return;
+    if (!activeInvite.value) inviteShare.value = { chatId: chat.id, url: '', note: '', busy: false };
+    const share = activeInvite.value;
+    share.note = '';
+    share.busy = true;
+    try {
+        if (!share.url) {
+            const { data, error } = await sb.rpc('create_group_chat_invite', { p_chat_id: chat.id });
+            if (error || !data) throw error || new Error('Invite unavailable');
+            share.url = new URL(chatInviteHref(data), window.location.origin).href;
+        }
+        if (activeInvite.value !== share) return;
+        try {
+            await navigator.clipboard.writeText(share.url);
+            share.note = 'Ссылка скопирована.';
+        } catch {
+            share.note = 'Скопируйте ссылку из поля.';
+        }
+    } catch {
+        share.note = 'Не удалось получить ссылку. Попробуйте ещё раз.';
+    } finally {
+        share.busy = false;
+    }
+}
 function openCreate() {
     pickMode.value = 'create';
     pickTitle.value = ''; pickSel.value = []; pickQ.value = ''; pickResults.value = [];
@@ -901,9 +1007,12 @@ onMounted(() => {
     ensureFonts();
     // Public UI must not wait for Auth restoration or chat requests.
     ready.value = true;
+    watch(() => route.hash, (hash) => {
+        if (isChatInviteHash(hash)) loadInvite(hash);
+    }, { immediate: true });
     // The confirmed plugin snapshot may still be empty on a hard refresh.
     // Observe only startup; stop once the first confirmed identity is available.
-    stopStartupAuthWatch = watch(() => readStoredSession()?.user?.id, (uid) => {
+    stopStartupAuthWatch = watch(() => inviteHash.value ? null : readStoredSession()?.user?.id, (uid) => {
         if (!uid) { loading.value = false; return; }
         stopStartupAuthWatch?.();
         loading.value = true;
@@ -955,6 +1064,10 @@ function ensureFonts() {
 .pd-hero { padding: 48px 0 24px; }
 .pd-hero__title { margin: 0; font-weight: 800; font-size: clamp(2rem, 4.6vw, 3rem); line-height: 1.04; letter-spacing: -0.03em; }
 .pd-hero__sub { margin: 14px 0 0; color: var(--ink-2); font-size: 1.08rem; }
+
+.pd-invite__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+.pd-invite__actions a { text-decoration: none; }
+.pd-invite__url { width: 100%; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--r-md); font: inherit; color: var(--ink); }
 
 /* ── Chat shell ─────────────────────────────────────────────────────────── */
 .pd-chat { display: grid; grid-template-columns: 340px 1fr; gap: 20px; height: 640px; }

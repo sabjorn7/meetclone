@@ -132,6 +132,7 @@ import { useRoute } from 'vue-router';
 import { getSupabase, readStoredSession, isLikelyLoggedIn } from '@/_front/chrome/headerAccount.js';
 import { confirmationSession } from '@/_front/auth/registration.js';
 import { readVkResponse } from '@/_front/auth/vkResponse.js';
+import { chatInviteReturnPath } from '@/_front/helpers/chatInviteLink.js';
 import EmailConfirmationResend from '@/_front/components/EmailConfirmationResend.vue';
 
 const route = useRoute();
@@ -189,7 +190,7 @@ async function submitLogin() {
                 role = data?.[0]?.role || null;
             }
         } catch (err) { /* role lookup failed → default to home */ }
-        window.location.href = role === 'admin' ? SUPERADMIN : HOME;
+        window.location.href = chatInviteReturnPath(route.hash) || (role === 'admin' ? SUPERADMIN : HOME);
     } catch (err) {
         needsConfirmation.value = err?.message === 'Email not confirmed' || err?.code === 'email_not_confirmed';
         authError.value = mapError(err?.message);
@@ -264,7 +265,7 @@ async function onVkSuccess(code, deviceId) {
         });
         const res = await readVkResponse(response);
         await window.wwLib.wwPlugins.supabaseAuth.verifyOTP({ type: 'email', email: res.email, token: res.otp });
-        window.location.href = HOME;
+        window.location.href = chatInviteReturnPath(route.hash) || HOME;
     } catch (err) {
         vkError.value = true; vkBusy.value = false;
     }
@@ -291,7 +292,10 @@ onMounted(async () => {
         return;
     }
     // already-logged-in guard (the WeWeb page redirects home onload). ?preview=1 stays for previewing.
-    if (route.query.preview !== '1' && isLikelyLoggedIn()) { window.location.replace(HOME); return; }
+    if (route.query.preview !== '1' && isLikelyLoggedIn()) {
+        window.location.replace(chatInviteReturnPath(route.hash) || HOME);
+        return;
+    }
     loadVkSdk();
     nextTick(() => { ready.value = true; });
 });

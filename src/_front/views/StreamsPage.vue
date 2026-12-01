@@ -26,9 +26,6 @@
                     <button v-else class="sp-btn sp-btn-secondary sp-share-btn" @click="shareStream">🔗 {{ shareMsg || 'Поделиться' }}</button>
                 </div>
 
-                <!-- Push-подписка — всем залогиненным; iPhone вне standalone получает подсказку «на Домой». -->
-                <div class="sp-detail-sub"><PushToggle /></div>
-
                 <!-- Player / gate -->
                 <div class="sp-player-wrap">
                     <!-- Access still resolving (session restoring): neutral placeholder, no "buy" flash -->
@@ -497,7 +494,6 @@ import StreamViewer from '@/_front/components/StreamViewer.vue';
 import StreamDiagnostics from '@/_front/components/StreamDiagnostics.vue';
 import { videoProfile } from '@/_front/streams/videoQuality.js';
 import { fullHdAvailable } from '@/_front/streams/streamQualityAccess.js';
-import PushToggle from '@/_front/components/PushToggle.vue';
 import { logClientEvent } from '@/_front/chrome/errorLogger.js';
 
 const route = useRoute();

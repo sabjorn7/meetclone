@@ -2,13 +2,18 @@
     <div v-if="visible" class="pt">
         <!-- iPhone без установки на экран «Домой»: web-push там недоступен → подсказка вместо кнопки -->
         <p v-if="mode === 'ios-hint'" class="pt__hint">
-            🔔 Чтобы получать уведомления на iPhone, добавьте МитГуру на экран «Домой»:
+            Чтобы получать уведомления на iPhone, добавьте МитГуру на экран «Домой»:
             <b>«Поделиться» → «На экран „Домой“»</b>, затем откройте приложение с иконки.
         </p>
 
         <!-- уже подписан: статус + выключить -->
         <template v-else-if="mode === 'subscribed'">
-            <span class="pt__on">🔔 Уведомления включены</span>
+            <span class="pt__on" role="status">
+                <svg class="pt__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                    <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0" />
+                </svg>
+                Push-уведомления подключены
+            </span>
             <button type="button" class="pt__link" :disabled="busy" @click="disable">{{ busy ? '…' : 'Выключить' }}</button>
         </template>
 
@@ -32,7 +37,12 @@
 
         <!-- можно включить -->
         <template v-if="mode === 'off'">
-            <button type="button" class="pt__btn" :disabled="busy" @click="enable">{{ busy ? '…' : '🔔 Включить уведомления' }}</button>
+            <button type="button" class="pt__btn pt__connect" :disabled="busy" @click="enable">
+                <svg class="pt__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                    <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0" />
+                </svg>
+                <span>{{ busy ? '…' : 'Подключить push-уведомления' }}</span>
+            </button>
             <span v-if="msg" class="pt__msg">{{ msg }}</span>
         </template>
     </div>
@@ -127,27 +137,38 @@ onUnmounted(() => {
 <style scoped>
 .pt { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .pt__btn {
-    padding: 8px 16px;
-    border-radius: 999px;
-    border: 1px solid var(--blue, #2563eb);
-    background: transparent;
-    color: var(--blue, #2563eb);
-    font: 600 14px/1 inherit;
+    padding: 12px 26px;
+    border-radius: var(--r-pill);
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--ink-2);
+    font-family: inherit;
+    font-size: 0.98rem;
+    font-weight: 700;
     cursor: pointer;
+    transition: background 0.15s var(--ease-out), transform 0.15s var(--ease-out);
 }
-.pt__btn:disabled { opacity: 0.6; cursor: default; }
-.pt__on { font-size: 14px; font-weight: 600; color: #15803d; }
+@media (hover: hover) and (pointer: fine) {
+    .pt__btn:not(:disabled):hover { background: var(--bg-tint); color: var(--ink); transform: translateY(-1px); }
+}
+.pt__btn:disabled, .pt__link:disabled { opacity: 0.55; cursor: default; }
+.pt__connect, .pt__on { display: inline-flex; align-items: center; gap: 8px; }
+.pt__icon { width: 18px; height: 18px; flex: none; color: var(--ink-2); }
+.pt__on { font-size: 0.94rem; font-weight: 600; color: var(--green); }
+.pt__on .pt__icon { color: var(--blue-ink); }
 .pt__link {
     border: none;
     background: none;
     padding: 0;
-    color: #6b7280;
-    font-size: 13px;
-    text-decoration: underline;
+    color: var(--blue-ink);
+    font-family: inherit;
+    font-size: 0.94rem;
+    font-weight: 600;
+    text-decoration: none;
     cursor: pointer;
 }
-.pt__link:disabled { opacity: 0.6; cursor: default; }
-.pt__hint { margin: 0; font-size: 13px; line-height: 1.4; color: #6b7280; }
-.pt__hint b { color: #374151; }
-.pt__msg { font-size: 13px; color: #6b7280; }
+.pt__link:not(:disabled):hover { text-decoration: underline; }
+.pt :is(button, a):focus-visible { outline: 2px solid var(--blue-strong); outline-offset: 3px; }
+.pt__hint, .pt__msg { margin: 0; font-size: 0.9rem; line-height: 1.4; color: var(--ink-2); }
+.pt__hint b { color: var(--ink); }
 </style>

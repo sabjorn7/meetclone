@@ -22,11 +22,12 @@
     <main class="pd" :class="{ 'is-ready': ready }">
         <section v-if="inviteHash" class="pd-hero">
             <div class="pd-wrap">
-                <h1 class="pd-hero__title">{{ inviteTitle || 'Приглашение в групповой чат' }}</h1>
+                <h1 class="pd-hero__title">{{ invitePreview?.title || 'Приглашение в групповой чат' }}</h1>
+                <p v-if="invitePreview?.description" class="pd-hero__sub pd-group-description">{{ invitePreview.description }}</p>
                 <p v-if="inviteLoading" class="pd-hero__sub" role="status">Загружаем приглашение…</p>
                 <p v-if="inviteError" class="pd-hero__sub" role="alert">{{ inviteError }}</p>
                 <div class="pd-invite__actions">
-                    <template v-if="inviteTitle">
+                    <template v-if="invitePreview">
                         <button v-if="inviteUser" class="pd-btn" type="button" :disabled="inviteJoining" @click="joinInvite">
                             {{ inviteJoining ? 'Вступаем…' : 'Вступить' }}
                         </button>
@@ -145,7 +146,24 @@
                                 </div>
                                 <div v-else-if="isCreator(activeChat)" class="pd-group__row">
                                     <button class="pd-linkbtn" type="button" @click="startRename">Переименовать группу</button>
+                                    <button v-if="!descriptionEdit" class="pd-linkbtn" type="button" @click="startDescription">
+                                        {{ activeChat.description?.trim() ? 'Изменить описание' : 'Добавить описание' }}
+                                    </button>
                                 </div>
+
+                                <form v-if="descriptionEdit && isCreator(activeChat)" class="pd-description-form" @submit.prevent="saveDescription">
+                                    <label for="group-description">Описание группы</label>
+                                    <textarea id="group-description" v-model="descriptionEdit.value" rows="3"
+                                        aria-describedby="group-description-length" :disabled="descriptionEdit.busy" />
+                                    <small id="group-description-length">{{ descriptionLength }} / {{ DESCRIPTION_LIMIT }} символов</small>
+                                    <p v-if="descriptionEdit.error" role="alert">{{ descriptionEdit.error }}</p>
+                                    <div class="pd-group__actions">
+                                        <button class="pd-btn pd-btn--sm" type="submit"
+                                            :disabled="descriptionEdit.busy || descriptionLength > DESCRIPTION_LIMIT">Сохранить</button>
+                                        <button class="pd-btn pd-btn--sm pd-btn--ghost" type="button" @click="descriptionEdit = null">Отмена</button>
+                                    </div>
+                                </form>
+                                <p v-else-if="activeChat.description?.trim()" class="pd-group-description pd-group__description">{{ activeChat.description }}</p>
 
                                 <div class="pd-group__members">
                                     <span v-for="m in members(activeChat)" :key="m.id" class="pd-chip">
@@ -347,7 +365,8 @@ import VoiceMessagePlayer from '@/_front/components/VoiceMessagePlayer.vue';
 import { encodeBlobToMp3 } from '@/_front/helpers/mp3Encode.js';
 import { chatInviteHref, chatInviteToken, isChatInviteHash } from '@/_front/helpers/chatInviteLink.js';
 
-const CHAT_COLS = 'id, user_1, user_2, users, read, sort_date, is_group, title, creator';
+const DESCRIPTION_LIMIT = 500;
+const CHAT_COLS = 'id, user_1, user_2, users, read, sort_date, is_group, title, creator, description';
 const MSG_COLS = 'id, chat, text, creator, created_at, attachment_url, attachment_type, attachment_name, attachment_size';
 
 const route = useRoute();
@@ -357,7 +376,7 @@ const usersById = ref({});     // uuid -> { id, Name, Photo }
 const activeChat = ref(null);
 const inviteHash = computed(() => isChatInviteHash(route.hash));
 const inviteToken = computed(() => chatInviteToken(route.hash));
-const inviteTitle = ref('');
+const invitePreview = ref(null);
 const inviteUser = computed(() => readStoredSession()?.user?.id);
 const inviteError = ref('');
 const inviteLoading = ref(false);
@@ -409,6 +428,8 @@ const inputEl = ref(null);
 const mgmtOpen = ref(false);
 const renaming = ref(false);
 const renameVal = ref('');
+const descriptionEdit = ref(null);
+const descriptionLength = computed(() => Array.from(descriptionEdit.value?.value || '').length);
 const confirmAction = ref(null);  // null | 'leave' | 'delete'
 
 // create-group / add-participants modal
@@ -467,7 +488,7 @@ function senderHref(m) { return typeof m.creator === 'string' && m.creator ? `/p
 function canRemove(c, uid) { return uid === myId.value ? true : isCreator(c); }
 
 async function loadInvite(hash) {
-    inviteTitle.value = '';
+    invitePreview.value = null;
     inviteError.value = '';
     inviteJoining.value = false;
     const token = chatInviteToken(hash);
@@ -478,10 +499,10 @@ async function loadInvite(hash) {
     }
 
     try {
-        const { data, error } = await getSupabase().rpc('preview_group_chat_invite', { p_token: token });
+        const { data, error } = await getSupabase().rpc('preview_group_chat_invite', { p_token: token, p_with_description: true });
         if (error) throw error;
         if (route.hash !== hash) return;
-        if (data) inviteTitle.value = data;
+        if (data) invitePreview.value = data;
         else inviteError.value = 'Ссылка-приглашение недействительна.';
     } catch {
         if (route.hash === hash) inviteError.value = 'Не удалось загрузить приглашение. Обновите страницу.';
@@ -502,7 +523,7 @@ async function joinInvite() {
         if (route.hash !== hash) return;
         if (data) window.location.replace(`/chats/?chat=${encodeURIComponent(data)}`);
         else {
-            inviteTitle.value = '';
+            invitePreview.value = null;
             inviteError.value = 'Ссылка-приглашение недействительна.';
         }
     } catch {
@@ -891,6 +912,34 @@ async function confirmAdd() {
 }
 
 function startRename() { renameVal.value = activeChat.value?.title || ''; renaming.value = true; }
+
+function startDescription() {
+    descriptionEdit.value = { value: activeChat.value.description || '', busy: false, error: '' };
+}
+
+async function saveDescription() {
+    const chat = activeChat.value;
+    const edit = descriptionEdit.value;
+    if (!isGroup(chat) || !isCreator(chat) || !edit || edit.busy || descriptionLength.value > DESCRIPTION_LIMIT) return;
+    edit.error = '';
+    edit.busy = true;
+    try {
+        const { data, error } = await sb.from('chats')
+            .update({ description: edit.value.trim() || null })
+            .eq('id', chat.id)
+            .eq('creator', myId.value)
+            .eq('is_group', true)
+            .select('description')
+            .single();
+        if (error || !data) throw error || new Error('Description update returned no row');
+        patchChat(chat.id, { description: data.description });
+        if (descriptionEdit.value === edit) descriptionEdit.value = null;
+    } catch {
+        edit.error = 'Не удалось сохранить описание. Попробуйте ещё раз.';
+    } finally {
+        edit.busy = false;
+    }
+}
 async function saveRename() {
     const t = renameVal.value.trim();
     if (!t || !activeChat.value) return;
@@ -927,7 +976,7 @@ async function deleteActiveChat() {
     closeActive();
 }
 
-function closeMgmt() { mgmtOpen.value = false; renaming.value = false; confirmAction.value = null; }
+function closeMgmt() { mgmtOpen.value = false; renaming.value = false; descriptionEdit.value = null; confirmAction.value = null; }
 function closeActive() {
     if (msgChannel) { try { sb.removeChannel(msgChannel); } catch (e) { /* noop */ } msgChannel = null; }
     activeChat.value = null; messages.value = []; closeMgmt();
@@ -970,7 +1019,7 @@ function subscribeChats() {
             }
             const existing = myChats.value.find((x) => x.id === row.id);
             if (existing) {
-                patchChat(row.id, { read: row.read, sort_date: row.sort_date, users: row.users, title: row.title, is_group: row.is_group });
+                patchChat(row.id, { read: row.read, sort_date: row.sort_date, users: row.users, title: row.title, description: row.description, is_group: row.is_group });
                 if (isGroup(row)) ensureUsers(row.users || []);
                 // if this is the chat I'm actively viewing and the server just marked it unread for me
                 // (a message reset read[] to [sender]), re-assert my read — robust to realtime event ordering
@@ -1122,7 +1171,13 @@ function ensureFonts() {
 
 /* ── Group management panel ─────────────────────────────────────────────── */
 .pd-group { flex: none; border-bottom: 1px solid var(--line); padding: 14px 22px; background: #fafcff; display: flex; flex-direction: column; gap: 12px; }
-.pd-group__row { display: flex; }
+.pd-group__row { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.pd-group-description { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pd-group__description { margin: 0; color: var(--ink-2); }
+.pd-description-form { display: grid; gap: 8px; }
+.pd-description-form textarea { width: 100%; padding: 9px 14px; border: 1px solid var(--line); border-radius: var(--r-md); font: inherit; color: var(--ink); resize: vertical; }
+.pd-description-form small { color: var(--ink-2); }
+.pd-description-form p { margin: 0; color: var(--red); }
 .pd-linkbtn { border: none; background: transparent; color: var(--blue-ink); font-family: inherit; font-size: 0.9rem; font-weight: 600; cursor: pointer; padding: 0; }
 .pd-linkbtn:hover { text-decoration: underline; }
 .pd-group__rename { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

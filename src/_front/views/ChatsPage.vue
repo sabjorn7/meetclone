@@ -22,7 +22,10 @@
     <main class="pd" :class="{ 'is-ready': ready }">
         <section v-if="inviteHash" class="pd-hero">
             <div class="pd-wrap">
-                <h1 class="pd-hero__title">{{ invitePreview?.title || 'Приглашение в групповой чат' }}</h1>
+                <div class="pd-group-avatar-row">
+                    <GroupChatAvatar v-if="invitePreview" class="pd-chatrow__ava" :src="groupAvatarUrl(invitePreview.avatar_path)" />
+                    <h1 class="pd-hero__title">{{ invitePreview?.title || 'Приглашение в групповой чат' }}</h1>
+                </div>
                 <p v-if="invitePreview?.description" class="pd-hero__sub pd-group-description">{{ invitePreview.description }}</p>
                 <p v-if="inviteLoading" class="pd-hero__sub" role="status">Загружаем приглашение…</p>
                 <p v-if="inviteError" class="pd-hero__sub" role="alert">{{ inviteError }}</p>
@@ -85,7 +88,7 @@
                                     type="button" @click="openChatRow(c)"
                                 >
                                     <template v-if="isGroup(c)">
-                                        <span class="pd-chatrow__ava pd-chatrow__ava--grp"><svg viewBox="0 0 24 24" class="pd-ic" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-3-3.87M9 21v-2a4 4 0 0 1 3-3.87"/><circle cx="12" cy="7" r="3"/><circle cx="5" cy="9" r="2.2"/><circle cx="19" cy="9" r="2.2"/></svg></span>
+                                        <GroupChatAvatar class="pd-chatrow__ava" :src="groupAvatarUrl(c.avatar_path)" />
                                     </template>
                                     <template v-else>
                                         <img v-if="other(c)?.Photo" class="pd-chatrow__ava" :src="other(c).Photo" :alt="other(c).Name" />
@@ -107,7 +110,7 @@
                         <template v-if="activeChat">
                             <div class="pd-thread__head">
                                 <template v-if="isGroup(activeChat)">
-                                    <span class="pd-thread__ava pd-thread__ava--grp"><svg viewBox="0 0 24 24" class="pd-ic" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-3-3.87M9 21v-2a4 4 0 0 1 3-3.87"/><circle cx="12" cy="7" r="3"/><circle cx="5" cy="9" r="2.2"/><circle cx="19" cy="9" r="2.2"/></svg></span>
+                                    <GroupChatAvatar class="pd-thread__ava" :src="groupAvatarUrl(activeChat.avatar_path)" />
                                     <div class="pd-thread__titles">
                                         <b>{{ chatTitle(activeChat) }}</b>
                                         <span class="pd-thread__meta">{{ (activeChat.users || []).length }} участников</span>
@@ -139,6 +142,20 @@
 
                             <!-- group management panel -->
                             <div v-if="isGroup(activeChat) && mgmtOpen" class="pd-group">
+                                <div class="pd-group-avatar-row">
+                                    <GroupChatAvatar class="pd-thread__ava" :src="groupAvatarUrl(activeChat.avatar_path)" />
+                                    <div v-if="isCreator(activeChat)" class="pd-group__actions">
+                                        <input ref="groupAvatarInput" type="file" class="pd-hidden-file"
+                                            accept="image/jpeg,image/png,image/webp" @change="onGroupAvatarFile" />
+                                        <button class="pd-btn pd-btn--sm pd-btn--ghost" type="button" :disabled="avatarBusy"
+                                            @click="groupAvatarInput?.click()">
+                                            {{ activeChat.avatar_path ? 'Заменить аватарку' : 'Загрузить аватарку' }}
+                                        </button>
+                                        <button v-if="activeChat.avatar_path" class="pd-btn pd-btn--sm pd-btn--ghost" type="button"
+                                            :disabled="avatarBusy" @click="changeGroupAvatar(null)">Удалить аватарку</button>
+                                    </div>
+                                </div>
+                                <span v-if="avatarNotice?.chatId === activeChat.id" role="status">{{ avatarNotice.text }}</span>
                                 <div v-if="renaming" class="pd-group__rename">
                                     <input v-model="renameVal" type="text" placeholder="Название группы" aria-label="Название группы" maxlength="80" />
                                     <button class="pd-btn pd-btn--sm" type="button" :disabled="!renameVal.trim()" @click="saveRename">Сохранить</button>
@@ -362,11 +379,15 @@ import { uploadChatFile, validateFile, formatBytes, ACCEPT_ATTR, pickAudioFormat
 import ChatLinkPreview from '@/_front/components/ChatLinkPreview.vue';
 import ChatMessageText from '@/_front/components/ChatMessageText.vue';
 import VoiceMessagePlayer from '@/_front/components/VoiceMessagePlayer.vue';
+import GroupChatAvatar from '@/_front/components/GroupChatAvatar.vue';
 import { encodeBlobToMp3 } from '@/_front/helpers/mp3Encode.js';
 import { chatInviteHref, chatInviteToken, isChatInviteHash } from '@/_front/helpers/chatInviteLink.js';
 
 const DESCRIPTION_LIMIT = 500;
-const CHAT_COLS = 'id, user_1, user_2, users, read, sort_date, is_group, title, creator, description';
+const GROUP_AVATAR_BUCKET = 'profile';
+const GROUP_AVATAR_LIMIT = 5 * 1024 * 1024;
+const GROUP_AVATAR_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+const CHAT_COLS = 'id, user_1, user_2, users, read, sort_date, is_group, title, creator, description, avatar_path';
 const MSG_COLS = 'id, chat, text, creator, created_at, attachment_url, attachment_type, attachment_name, attachment_size';
 
 const route = useRoute();
@@ -429,6 +450,9 @@ const mgmtOpen = ref(false);
 const renaming = ref(false);
 const renameVal = ref('');
 const descriptionEdit = ref(null);
+const groupAvatarInput = ref(null);
+const avatarBusy = ref(false);
+const avatarNotice = ref(null);
 const descriptionLength = computed(() => Array.from(descriptionEdit.value?.value || '').length);
 const confirmAction = ref(null);  // null | 'leave' | 'delete'
 
@@ -913,6 +937,70 @@ async function confirmAdd() {
 
 function startRename() { renameVal.value = activeChat.value?.title || ''; renaming.value = true; }
 
+function groupAvatarUrl(path) {
+    return path ? getSupabase()?.storage.from(GROUP_AVATAR_BUCKET).getPublicUrl(path).data.publicUrl : '';
+}
+
+function onGroupAvatarFile(event) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (file) changeGroupAvatar(file);
+}
+
+async function removeAvatarFile(storage, path) {
+    try {
+        const { error } = await storage.remove([path]);
+        return !error;
+    } catch {
+        return false;
+    }
+}
+
+async function changeGroupAvatar(file) {
+    const chat = activeChat.value;
+    if (!isGroup(chat) || !isCreator(chat) || avatarBusy.value) return;
+    const previous = chat.avatar_path || null;
+    if (!file && !previous) return;
+
+    const notice = (text) => { avatarNotice.value = { chatId: chat.id, text }; };
+    const extension = file && GROUP_AVATAR_TYPES[file.type];
+    if (file && (!extension || !file.size || file.size > GROUP_AVATAR_LIMIT)) {
+        notice('Выберите JPG, PNG или WebP размером до 5 МБ.');
+        return;
+    }
+
+    avatarBusy.value = true;
+    notice(file ? 'Загружаем аватарку…' : 'Удаляем аватарку…');
+    try {
+        const storage = sb.storage.from(GROUP_AVATAR_BUCKET);
+        const path = file ? `group-avatars/${chat.id}/${crypto.randomUUID()}.${extension}` : null;
+        if (file) {
+            const { error } = await storage.upload(path, file, { upsert: false, contentType: file.type });
+            if (error) throw error;
+        }
+
+        const update = sb.from('chats').update({ avatar_path: path })
+            .eq('id', chat.id).eq('creator', myId.value).eq('is_group', true);
+        const { data, error } = await (previous ? update.eq('avatar_path', previous) : update.is('avatar_path', null))
+            .select('avatar_path');
+        if (error) throw error;
+        if (!data?.length) {
+            if (path) await removeAvatarFile(storage, path);
+            notice('Аватарка уже изменилась. Обновите чат и попробуйте ещё раз.');
+            return;
+        }
+
+        patchChat(chat.id, { avatar_path: data[0].avatar_path });
+        const removed = !previous || await removeAvatarFile(storage, previous);
+        if (!removed) notice('Аватарка обновлена в чате. Старый файл не удалось удалить.');
+        else notice(file ? 'Аватарка сохранена.' : 'Аватарка удалена.');
+    } catch {
+        notice(file ? 'Не удалось сохранить аватарку. Попробуйте ещё раз.' : 'Не удалось удалить аватарку. Попробуйте ещё раз.');
+    } finally {
+        avatarBusy.value = false;
+    }
+}
+
 function startDescription() {
     descriptionEdit.value = { value: activeChat.value.description || '', busy: false, error: '' };
 }
@@ -1019,7 +1107,7 @@ function subscribeChats() {
             }
             const existing = myChats.value.find((x) => x.id === row.id);
             if (existing) {
-                patchChat(row.id, { read: row.read, sort_date: row.sort_date, users: row.users, title: row.title, description: row.description, is_group: row.is_group });
+                patchChat(row.id, { read: row.read, sort_date: row.sort_date, users: row.users, title: row.title, description: row.description, avatar_path: row.avatar_path, is_group: row.is_group });
                 if (isGroup(row)) ensureUsers(row.users || []);
                 // if this is the chat I'm actively viewing and the server just marked it unread for me
                 // (a message reset read[] to [sender]), re-assert my read — robust to realtime event ordering
@@ -1139,8 +1227,6 @@ function ensureFonts() {
 .pd-chatrow.is-picked { background: var(--blue-tint); }
 .pd-chatrow__ava { width: 42px; height: 42px; border-radius: 50%; object-fit: cover; flex: none; }
 .pd-chatrow__ava--i { display: grid; place-items: center; background: var(--blue-tint); color: var(--blue-ink); font-weight: 700; font-size: 0.9rem; }
-.pd-chatrow__ava--grp { display: grid; place-items: center; background: #eef4ff; color: var(--blue); }
-.pd-chatrow__ava--grp .pd-ic { width: 24px; height: 24px; }
 .pd-chatrow__body { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
 .pd-chatrow__body b { font-weight: 600; font-size: 0.98rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pd-chatrow__last { color: var(--ink-3); font-size: 0.85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1154,8 +1240,6 @@ function ensureFonts() {
 .pd-thread__head { display: flex; align-items: center; gap: 12px; padding: 16px 22px; border-bottom: 1px solid var(--line); font-weight: 700; font-size: 1.05rem; flex: none; }
 .pd-thread__ava { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; flex: none; }
 .pd-thread__ava--i { display: grid; place-items: center; background: var(--blue-tint); color: var(--blue-ink); font-weight: 700; font-size: 0.85rem; }
-.pd-thread__ava--grp { display: grid; place-items: center; background: #eef4ff; color: var(--blue); }
-.pd-thread__ava--grp .pd-ic { width: 22px; height: 22px; }
 .pd-thread__titles { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
 .pd-thread__titles b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 1-on-1 peer name → clickable link to their profile (/profile_page?user=<id>) */
@@ -1171,6 +1255,7 @@ function ensureFonts() {
 
 /* ── Group management panel ─────────────────────────────────────────────── */
 .pd-group { flex: none; border-bottom: 1px solid var(--line); padding: 14px 22px; background: #fafcff; display: flex; flex-direction: column; gap: 12px; }
+.pd-group-avatar-row { display: flex; align-items: center; gap: 12px; }
 .pd-group__row { display: flex; flex-wrap: wrap; gap: 8px 16px; }
 .pd-group-description { white-space: pre-wrap; overflow-wrap: anywhere; }
 .pd-group__description { margin: 0; color: var(--ink-2); }

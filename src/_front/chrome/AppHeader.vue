@@ -11,7 +11,7 @@
     cta — CTA button clicked (parent handles the action).
 -->
 <template>
-    <header class="mgh" :class="{ 'is-stuck': stuck, 'is-guest': !user }">
+    <header class="mgh" :class="{ 'is-stuck': stuck, 'is-guest': !user, 'is-restoring': !user && !guestConfirmed }">
         <div class="mgh__in">
             <a class="mgh__logo" href="/" @click.prevent="go('/')">meetguru<span>.</span></a>
 
@@ -92,10 +92,11 @@
                         <button class="mgh__logout" type="button" @click="doSignOut">Выйти</button>
                     </div>
                 </div>
-                <div v-else class="mgh__auth">
+                <div v-else-if="guestConfirmed" class="mgh__auth">
                     <a class="mgh__login" href="/login" @click.prevent="hardGo('/login')">Войти</a>
                     <button class="mgh__btn mgh__btn--sm" type="button" @click="hardGo('/registration')">Регистрация</button>
                 </div>
+                <span v-else class="mgh__auth-status" role="status">Восстанавливаем сессию</span>
 
                 <button class="mgh__burger" type="button" :aria-expanded="menuOpen ? 'true' : 'false'" aria-label="Меню" @click="menuOpen = !menuOpen">
                     <span :class="{ 'is-x': menuOpen }"></span>
@@ -112,7 +113,7 @@
                         {{ i.label }}
                     </a>
                 </template>
-                <template v-else>
+                <template v-else-if="guestConfirmed">
                     <a href="/login" @click.prevent="hardGo('/login')">Войти</a>
                     <a href="/registration" @click.prevent="hardGo('/registration')">Регистрация</a>
                 </template>
@@ -126,7 +127,7 @@
 import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import {
-    getSupabase, loadUser, waitForUid, avatarUrl, initials, loadCart, removeCartItem, cartTotal, signOutUser, checkoutCart,
+    getSupabase, loadUser, readStoredSession, avatarUrl, initials, loadCart, removeCartItem, cartTotal, signOutUser, checkoutCart,
 } from './headerAccount.js';
 import { hasUnread, initUnread, resetUnread } from './unread.js';
 
@@ -155,6 +156,7 @@ const menuOpen = ref(false);
 const open = ref(null);          // 'cart' | 'acct' | null
 const stuck = ref(false);
 const user = ref(null);
+const guestConfirmed = ref(false);
 const avatar = ref('');
 const cart = ref([]);
 const busy = ref(false);
@@ -190,16 +192,27 @@ function go(path) { open.value = null; menuOpen.value = false; router.push(path)
 // looks logged-in/out until a manual refresh). A hard navigation re-initializes everything.
 function hardGo(path) { open.value = null; menuOpen.value = false; window.location.assign(path); }
 
-async function refreshUser() {
-    // Wait for the auth session to be restored before resolving the profile — a one-shot read on a slow
-    // boot leaves a logged-in user showing the guest/email-initials header until a manual reload.
-    const uid = await waitForUid();
-    user.value = uid ? await loadUser(sb) : null;
-    avatar.value = avatarUrl(user.value);
-    if (user.value) reloadCart(); else cart.value = [];
+let guestCheck, guestTimer, authSubscription, stopped = false, signingOut = false;
+function confirmGuest() {
+    if (stopped || signingOut || !sb?.auth || readStoredSession()) return;
+    if (guestCheck) return guestCheck;
+
+    guestCheck = sb.auth.getSession().then(({ data, error }) => {
+        if (!stopped && !signingOut && !readStoredSession()) {
+            guestConfirmed.value = !error && data?.session === null;
+        }
+    }).catch(() => {
+        if (!stopped) guestConfirmed.value = false;
+    }).finally(() => { guestCheck = null; });
+    return guestCheck;
 }
+
 async function reloadCart() {
-    if (user.value?.id) cart.value = await loadCart(sb, user.value.id);
+    const uid = user.value?.id;
+    if (!uid) return;
+    const items = await loadCart(sb, uid);
+    if (stopped || readStoredSession()?.user?.id !== uid) return;
+    cart.value = items;
     // the cart changed → any applied promo is now stale; make the user re-apply against the new set
     promo.applied = null; promo.error = '';
 }
@@ -237,6 +250,7 @@ async function doCheckout() {
     catch (e) { err.value = e?.message || 'Ошибка оформления'; busy.value = false; }
 }
 async function doSignOut() {
+    signingOut = true;
     open.value = null; menuOpen.value = false;
     resetUnread();
     try { await signOutUser(sb); } catch (e) { /* best-effort: still hard-navigate below */ }
@@ -264,7 +278,7 @@ function onOpenCart() {
 
 // scroll threshold (boolean toggle, passive) for the optional CTA
 let onScroll, cartChannel;
-onMounted(async () => {
+onMounted(() => {
     ensureFont();
     onScroll = () => { stuck.value = window.scrollY > props.stuckAfter; };
     onScroll();
@@ -273,20 +287,54 @@ onMounted(async () => {
     document.addEventListener('keydown', onKey);
     window.addEventListener('mg-open-cart', onOpenCart);
 
-    await refreshUser();
-    // Only logged-in users have a cart / need realtime. Guests do ZERO Supabase work here, so the
-    // header never contends the Web Locks auth lock that the app's own session init — and therefore
-    // page data loading (e.g. the course list) — depends on. Login/logout are full navigations
-    // (see hardGo / doSignOut), so the header always re-initializes with fresh auth state; no
-    // onAuthStateChange listener is needed.
-    if (sb && user.value?.id) {
+    window.addEventListener('online', confirmGuest);
+    authSubscription = sb?.auth?.onAuthStateChange((event) => {
+        if (event !== 'SIGNED_OUT' && event !== 'USER_DELETED') return;
+        // A notification can be stale. Confirm absence outside the SDK callback.
+        clearTimeout(guestTimer);
+        guestTimer = setTimeout(async () => {
+            await guestCheck;
+            confirmGuest();
+        }, 0);
+    }).data.subscription;
+
+    watch(() => readStoredSession()?.user?.id, async (uid, previousUid, onCleanup) => {
+        let cancelled = false;
+        onCleanup(() => { cancelled = true; });
+        guestConfirmed.value = false;
+        if (cartChannel) sb.removeChannel(cartChannel);
+        cartChannel = null;
+        if (previousUid) resetUnread();
+        cart.value = [];
+        avatar.value = '';
+
+        const sessionUser = readStoredSession()?.user;
+        user.value = sessionUser ? { id: sessionUser.id, email: sessionUser.email } : null;
+        if (!user.value) {
+            confirmGuest();
+            return;
+        }
+
         cartChannel = sb.channel('mgh-cart')
             .on('postgres_changes', { event: '*', schema: 'public', table: 'shop' }, () => reloadCart())
             .subscribe();
-        initUnread(); // global unread-messages badge (own `chats` realtime channel)
-    }
+        initUnread();
+        reloadCart();
+
+        try {
+            const profile = await loadUser(sb);
+            if (!cancelled && profile && readStoredSession()?.user?.id === uid) {
+                user.value = profile;
+                avatar.value = avatarUrl(profile);
+            }
+        } catch { /* The confirmed session still supplies the account identity. */ }
+    }, { immediate: true });
 });
 onBeforeUnmount(() => {
+    stopped = true;
+    clearTimeout(guestTimer);
+    authSubscription?.unsubscribe();
+    window.removeEventListener('online', confirmGuest);
     if (onScroll) window.removeEventListener('scroll', onScroll);
     document.removeEventListener('click', onDocClick);
     document.removeEventListener('keydown', onKey);
@@ -344,6 +392,8 @@ function ensureFont() {
 
 /* auth (logged-out) */
 .mgh__auth { display: flex; align-items: center; gap: 12px; }
+.mgh.is-restoring .mgh__in { box-sizing: border-box; }
+.mgh__auth-status { color: var(--ink-2); font-size: 13px; line-height: 1.2; }
 .mgh__login { color: var(--ink); font-weight: 600; font-size: 15px; text-decoration: none; }
 @media (hover: hover) and (pointer: fine) { .mgh__login:hover { color: var(--blue-ink); } }
 
@@ -416,6 +466,7 @@ function ensureFont() {
     .mgh__menu-top { display: block; }
     .mgh__menu-nav { padding-inline: 22px; }
     .mgh__menu .mgh__btn--block { margin-inline: 22px; width: calc(100% - 44px); }
+    .mgh__auth-status { max-width: 13ch; }
     .mgh__auth .mgh__btn--sm { display: none; } /* keep just "Войти" + burger on mobile */
     /* On mobile pin the cart panel to the viewport (not the icon) so it can't drift off-screen
        horizontally and can't overflow below the fold — it scrolls internally if tall. */
@@ -428,5 +479,10 @@ function ensureFont() {
         max-height: calc(100vh - 80px);
         overflow-y: auto;
     }
+}
+@media (max-width: 400px) {
+    .mgh.is-restoring .mgh__in { padding-inline: 12px; gap: 4px; }
+    .mgh.is-restoring .mgh__right { gap: 6px; }
+    .mgh__auth-status { font-size: 12px; }
 }
 </style>

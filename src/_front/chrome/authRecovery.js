@@ -18,9 +18,103 @@ function decodeSession(value) {
     } catch { return null; }
 }
 
+const diagnosticKey = 'mg:android-pwa-auth-diagnostic';
+const diagnosticStarted = Date.now();
+const diagnosticLifetime = 72 * 60 * 60 * 1000;
+const diagnosticLimit = 100;
+
+export function isAndroidPwa() {
+    return /Android/i.test(navigator.userAgent) &&
+        window.matchMedia('(display-mode: standalone)').matches;
+}
+
+function readAndroidPwaDiagnostic() {
+    try {
+        if (!isAndroidPwa()) return null;
+        const state = JSON.parse(window.localStorage.getItem(diagnosticKey));
+        if (state === null) return null;
+        const remaining = state.expiresAt - Date.now();
+        if (remaining > 0 && remaining <= diagnosticLifetime && Array.isArray(state.events)) return state;
+        window.localStorage.removeItem(diagnosticKey);
+    } catch { /* Storage may be unavailable. */ }
+    return null;
+}
+
+export function androidPwaDiagnosticActive() {
+    return readAndroidPwaDiagnostic() !== null;
+}
+
+export function startAndroidPwaDiagnostic() {
+    try {
+        if (!isAndroidPwa()) return false;
+        if (!androidPwaDiagnosticActive()) {
+            window.localStorage.setItem(diagnosticKey, JSON.stringify({
+                expiresAt: Date.now() + diagnosticLifetime, events: [],
+            }));
+        }
+        return true;
+    } catch { return false; }
+}
+
+export function stopAndroidPwaDiagnostic() {
+    window.localStorage.removeItem(diagnosticKey);
+}
+
+export function exportAndroidPwaDiagnostic() {
+    return JSON.stringify(readAndroidPwaDiagnostic()?.events ?? [], null, 2);
+}
+
+function androidPwaDiagnosticEnabled() {
+    return Date.now() - diagnosticStarted <= 120_000 && androidPwaDiagnosticActive();
+}
+
+export function traceAndroidPwaAuth(type, { sessionStored, status, code, sdk, view } = {}) {
+    if (Date.now() - diagnosticStarted > 120_000) return;
+    try {
+        const state = readAndroidPwaDiagnostic();
+        if (!state) return;
+        const event = { type, time: new Date().toISOString(), sessionStored, status, code, sdk, view };
+        state.events = [...state.events, event].slice(-diagnosticLimit);
+        window.localStorage.setItem(diagnosticKey, JSON.stringify(state));
+    } catch { /* Diagnostics must never affect auth. */ }
+}
+
+export function traceAndroidPwaStorage(stage, storageKey, details = {}) {
+    if (!androidPwaDiagnosticEnabled()) return;
+    try {
+        traceAndroidPwaAuth(stage, {
+            ...details,
+            sessionStored: window.localStorage.getItem(storageKey) !== null,
+        });
+    } catch {
+        traceAndroidPwaAuth(stage, { ...details, sessionStored: 'unavailable' });
+    }
+}
+
+const refreshErrorCodes = new Set([
+    'refresh_token_not_found', 'refresh_token_already_used', 'session_not_found',
+    'session_expired', 'invalid_grant', 'unexpected_failure', 'over_request_rate_limit',
+    'validation_failed', 'bad_json', 'bad_jwt', 'request_timeout', 'conflict',
+]);
+
+function traceRefresh(response) {
+    const status = response.status;
+    if (response.ok) {
+        traceAndroidPwaAuth('refresh-response', { status, code: null });
+    } else {
+        response.clone().json().then(body => {
+            const code = body?.error_code ?? body?.code ?? body?.error;
+            traceAndroidPwaAuth('refresh-response', {
+                status, code: refreshErrorCodes.has(code) ? code : code ? 'OTHER' : null,
+            });
+        }).catch(() => traceAndroidPwaAuth('refresh-response', { status, code: null }));
+    }
+}
+
 // One SDK owns refresh and its coordination. Never issue an independent preflight request.
 // This adapter only fences SDK storage commits and classifies transport failures.
 export function authRecoveryOptions(projectUrl, storageKey, { storage, fetcher = globalThis.fetch, timeoutMs = 8000 } = {}) {
+    traceAndroidPwaStorage('before-restore', storageKey);
     if (!storage) {
         try { storage = window.localStorage; storage.getItem(storageKey); }
         catch {
@@ -70,7 +164,19 @@ export function authRecoveryOptions(projectUrl, storageKey, { storage, fetcher =
         if (init?.signal?.aborted) abort();
         const timer = setTimeout(abort, timeoutMs);
         try {
-            const response = await fetcher(input, { ...init, signal: controller.signal });
+            traceAndroidPwaAuth('refresh-request');
+            let response;
+            try {
+                response = await fetcher(input, { ...init, signal: controller.signal });
+            } catch (error) {
+                traceAndroidPwaAuth('refresh-response', {
+                    status: null, code: controller.signal.aborted ? 'ABORTED' : 'NETWORK_ERROR',
+                });
+                throw error;
+            }
+            if (androidPwaDiagnosticEnabled()) {
+                try { traceRefresh(response); } catch { /* Diagnostic only. */ }
+            }
             if (!matches(token)) throw retryable();
             if ([409, 429].includes(response.status) || response.status >= 500) {
                 await response.body?.cancel();

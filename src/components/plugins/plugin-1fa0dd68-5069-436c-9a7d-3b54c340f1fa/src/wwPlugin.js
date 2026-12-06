@@ -3,7 +3,7 @@ import { createClient, isAuthRetryableFetchError } from '@supabase/supabase-js';
 import { getCurrentSupabaseSettings, resolveRuntimeProjectUrl } from './helpers/environmentConfig';
 import { guardedTimeout } from '@/_front/chrome/freezeGuard.js';
 
-import { authRecoveryOptions, watchAuthRecovery } from '@/_front/chrome/authRecovery.js';
+import { authRecoveryOptions, traceAndroidPwaStorage, watchAuthRecovery } from '@/_front/chrome/authRecovery.js';
 
 function authBanner(kind) {
     window.__mgAuthBanner = kind;
@@ -82,7 +82,8 @@ export default {
 
             this._authSubscription?.unsubscribe();
             this._stopRecovery?.();
-            this.publicInstance = createClient(runtimeProjectUrl, effectivePublicKey, authRecoveryOptions(runtimeProjectUrl, `${wwLib.wwWebsiteData.getInfo().id}:auth-v2`));
+            const storageKey = `${wwLib.wwWebsiteData.getInfo().id}:auth-v2`;
+            this.publicInstance = createClient(runtimeProjectUrl, effectivePublicKey, authRecoveryOptions(runtimeProjectUrl, storageKey));
             instrumentAuth(this.publicInstance);
 
             // The same public instance must be shared between supabase and supabase auth
@@ -333,8 +334,15 @@ export default {
         const started = this._authEpoch || 0;
         let result;
         try { result = await this.publicInstance.auth.getSession(); }
-        catch { if (request === this._authRequest) this.markAuthPending(); return false; }
+        catch {
+            traceAndroidPwaStorage('after-restore', this.publicInstance.auth.storageKey, { sdk: 'threw' });
+            if (request === this._authRequest) this.markAuthPending();
+            return false;
+        }
         const session = result.data?.session;
+        traceAndroidPwaStorage('after-restore', this.publicInstance.auth.storageKey, {
+            sdk: result.error ? 'error' : validSession(session) ? 'valid' : session ? 'expired' : 'empty',
+        });
         if (started !== (this._authEpoch || 0) || request !== this._authRequest) return false;
         if (result.error) {
             if (isAuthRetryableFetchError(result.error)) this.markAuthPending();

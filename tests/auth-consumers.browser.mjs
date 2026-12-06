@@ -28,9 +28,9 @@ const makeSession=(uid='A',rt='rt-A',age=0)=>{const exp=Math.floor(Date.now()/10
 const results=[];
 try{for(const engine of ['Chrome','WebKit']){const browser=engine==='Chrome'?await chromium.launch({executablePath:(process.env.CHROME_EXECUTABLE||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),headless:true}):await webkit.launch();try{
 for(const mode of (process.env.MODES?.split(',')||['identity','logout','logout-500','logout-offline','no-locks','legacy-scanner'])){
- const ctx=await browser.newContext({serviceWorkers:'block'});let revocations=0;
+ const ctx=await browser.newContext({serviceWorkers:'block'});let globalLogouts=0,localLogouts=0;
  await ctx.addInitScript(({a,b,noLocks})=>{localStorage.setItem('test',JSON.stringify(a));localStorage.setItem('test:auth-v2','mg-auth-v2:'+btoa(JSON.stringify(b)));document.cookie='sb-access-token='+encodeURIComponent(a.access_token)+'; path=/';if(noLocks)Object.defineProperty(navigator,'locks',{value:undefined})},{a:makeSession('A'),b:makeSession('B','rt-B'),noLocks:mode==='no-locks'});
- await ctx.route('**/*',route=>{const u=new URL(route.request().url());if(u.origin!==origin)return route.abort();if(u.pathname.endsWith('/logout')){revocations++;if(mode==='logout-offline')return route.abort();return route.fulfill({status:mode==='logout-500'?500:200,json:{}})}return route.continue()});
+ await ctx.route('**/*',route=>{const u=new URL(route.request().url());if(u.origin!==origin)return route.abort();if(u.pathname.endsWith('/logout')){const scope=u.searchParams.get('scope');if(!scope||scope==='global')globalLogouts++;else if(scope==='local')localLogouts++;if(mode==='logout-offline')return route.abort();return route.fulfill({status:mode==='logout-500'?500:200,json:{}})}return route.continue()});
  const page=await ctx.newPage();await page.goto(origin);await page.waitForFunction(()=>window.ready&&plugin.user?.id==='B');
  const identity=await page.evaluate(()=>({sdk:plugin.user.id,header:headerSession()?.user?.id??null,cookie:cookieIdentity()?.id??null}));
  if(mode==='identity')results.push({engine,mode,...identity,status:identity.header==='B'&&identity.cookie==='B'?'PASS':'FAIL'});
@@ -42,7 +42,7 @@ for(const mode of (process.env.MODES?.split(',')||['identity','logout','logout-5
   const hidden=await page.evaluate(()=>headerSession()===null&&plugin.isAuthenticated===false);
   await page.waitForFunction(()=>window.done);const after=await page.evaluate(()=>({result:window.result,old:!!localStorage.getItem('test'),current:!!localStorage.getItem('test:auth-v2')}));
   const errorExpected=mode==='logout-500'||mode==='logout-offline';
-  results.push({engine,mode,hidden,...after,revocations,status:hidden&&after.old&&!after.current&&after.result?.error===errorExpected?'PASS':'FAIL'});
+  results.push({engine,mode,hidden,...after,globalLogouts,localLogouts,status:hidden&&after.old&&!after.current&&globalLogouts===0&&localLogouts===1&&after.result?.error===errorExpected?'PASS':'FAIL'});
  }
  console.log(JSON.stringify(results.at(-1)));await ctx.close();
 }

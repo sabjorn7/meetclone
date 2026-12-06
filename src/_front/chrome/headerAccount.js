@@ -153,7 +153,6 @@ function clearStoredSession() {
 export async function signOutUser(sb) {
     const plugin = getAuthPlugin();
     if (!plugin?.publicInstance || sb !== plugin.publicInstance) throw new Error('Auth client mismatch');
-    const token = readStoredSession()?.access_token || null;
     plugin._authEpoch = (plugin._authEpoch || 0) + 1;
     plugin._authRequest = (plugin._authRequest || 0) + 1;
     plugin._lastAuthSession = null;
@@ -177,25 +176,16 @@ export async function signOutUser(sb) {
             new Promise((resolve) => setTimeout(resolve, 1500)),
         ]);
     } catch (e) { /* best-effort */ }
-    clearStoredSession();
-    // Notify the existing SDK observers after local invalidation. No second client.
-    const local = await sb.auth.signOut({ scope: 'local' });
-    if (local.error) return { error: local.error, localCleared: true };
-    // Preserve the existing global revocation request, using only the confirmed
-    // SDK snapshot captured above. Never use another namespace or a cookie token.
-    const authUrl = sb.auth.url || (sb.supabaseUrl ? `${sb.supabaseUrl}/auth/v1` : null);
-    const key = sb.supabaseKey || sb.auth.headers?.apikey || sb.headers?.apikey;
-    if (!token) return { error: new Error('No confirmed session for server logout'), localCleared: true };
-    if (!authUrl || !key) return { error: new Error('Server logout unavailable'), localCleared: true };
+    // Local sign-out: revoke THIS session only (other devices keep their sessions). Runs while the
+    // session is still persisted so the SDK sends POST /auth/v1/logout?scope=local and clears its own
+    // storage.
+    let error = null;
     try {
-        const response = await fetch(`${authUrl}/logout`, {
-            method: 'POST', keepalive: true,
-            headers: { apikey: key, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        });
-        return { error: response.ok ? null : new Error('Server logout not confirmed'), localCleared: true };
-    } catch {
-        return { error: new Error('Server logout not confirmed'), localCleared: true };
-    }
+        ({ error } = await sb.auth.signOut({ scope: 'local' }));
+    } catch (e) { error = e; }
+    // Fallback cleanup in case the SDK's storage removal was interrupted or skipped.
+    clearStoredSession();
+    return { error: error ?? null, localCleared: true };
 }
 
 // MONEY (reviewed before deploy): verbatim port of the site's cart checkout, same flow the WeWeb

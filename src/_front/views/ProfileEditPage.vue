@@ -162,6 +162,17 @@
                     </div>
                 </div>
 
+                <details v-if="showAuthDiagnostic" class="pd-card">
+                    <summary>Диагностика входа</summary>
+                    <button v-if="!authDiagnosticActive" type="button" @click="enableAuthDiagnostic">Включить на 72 часа</button>
+                    <template v-else>
+                        <button type="button" @click="copyAuthDiagnostic">Скопировать журнал</button>
+                        <button type="button" @click="disableAuthDiagnostic">Отключить и удалить журнал</button>
+                    </template>
+                    <p v-if="authDiagnosticStatus" role="status">{{ authDiagnosticStatus }}</p>
+                    <textarea v-if="authDiagnosticExport" :value="authDiagnosticExport" readonly rows="6" aria-label="Журнал диагностики"></textarea>
+                </details>
+
                 <!-- ── Blocked users (unblock) ───────────────────── -->
                 <div v-if="blocked.length" class="pd-card" data-reveal>
                     <div class="pd-blk">
@@ -184,7 +195,11 @@
 <script setup>
 import { tracePage } from '@/_front/chrome/sessionDiagnostic.js';
 
-import { ref, reactive, onMounted, nextTick } from 'vue';
+import { computed, ref, reactive, onMounted, nextTick, watch } from 'vue';
+import {
+    androidPwaDiagnosticActive, exportAndroidPwaDiagnostic, isAndroidPwa,
+    startAndroidPwaDiagnostic, stopAndroidPwaDiagnostic,
+} from '@/_front/chrome/authRecovery.js';
 import { getSupabase, readStoredSession, authCookieUser, signOutUser } from '@/_front/chrome/headerAccount.js';
 import { listBlockedUserIds, unblockUser } from '@/_front/moderation/moderationApi.js';
 import PushToggle from '@/_front/components/PushToggle.vue';
@@ -235,6 +250,55 @@ const following = ref([]);
 const followers = ref([]);
 const blocked = ref([]);   // users this user has blocked (UGC moderation, Apple 1.2) — with unblock
 const openSubs = reactive({ following: false, followers: false });
+
+const diagnosticAccount = 'caa712f8-f5e8-484d-b46d-c56205f52ed1';
+const showAuthDiagnostic = computed(() => isAndroidPwa() && readStoredSession()?.user?.id === diagnosticAccount);
+const authDiagnosticActive = ref(false);
+const authDiagnosticExport = ref('');
+const authDiagnosticStatus = ref('');
+
+watch(showAuthDiagnostic, visible => {
+    authDiagnosticActive.value = visible && androidPwaDiagnosticActive();
+    authDiagnosticExport.value = '';
+    authDiagnosticStatus.value = '';
+}, { immediate: true });
+
+function enableAuthDiagnostic() {
+    if (!showAuthDiagnostic.value) return;
+    authDiagnosticActive.value = startAndroidPwaDiagnostic();
+    authDiagnosticStatus.value = authDiagnosticActive.value
+        ? 'Диагностика включена. Полностью закройте PWA перед проверкой.'
+        : 'Не удалось сохранить настройки диагностики.';
+}
+
+async function copyAuthDiagnostic() {
+    if (!showAuthDiagnostic.value) return;
+    authDiagnosticActive.value = androidPwaDiagnosticActive();
+    if (!authDiagnosticActive.value) {
+        authDiagnosticExport.value = '';
+        authDiagnosticStatus.value = 'Срок диагностики истёк.';
+        return;
+    }
+    authDiagnosticExport.value = exportAndroidPwaDiagnostic();
+    try {
+        await navigator.clipboard.writeText(authDiagnosticExport.value);
+        authDiagnosticStatus.value = 'Журнал скопирован.';
+    } catch {
+        authDiagnosticStatus.value = 'Выделите и скопируйте текст вручную.';
+    }
+}
+
+function disableAuthDiagnostic() {
+    if (!showAuthDiagnostic.value) return;
+    try {
+        stopAndroidPwaDiagnostic();
+        authDiagnosticActive.value = false;
+        authDiagnosticStatus.value = '';
+        authDiagnosticExport.value = '';
+    } catch {
+        authDiagnosticStatus.value = 'Не удалось удалить локальный журнал.';
+    }
+}
 
 const USERNAME_RE = /^[a-zA-Z0-9_-]{3,20}$/;
 

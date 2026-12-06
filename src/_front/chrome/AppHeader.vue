@@ -121,25 +121,12 @@
             <button v-if="ctaLabel" class="mgh__btn mgh__btn--block" type="button" @click="$emit('cta')">{{ ctaLabel }}</button>
         </div>
     </header>
-    <details v-if="showAuthDiagnostic" style="position: fixed; bottom: 4rem; right: 1rem; z-index: 9999; background: white; color: black; padding: 0.75rem; max-width: calc(100vw - 2rem)">
-        <summary>Диагностика входа</summary>
-        <button v-if="!authDiagnosticActive" type="button" @click="enableAuthDiagnostic">Включить на 72 часа</button>
-        <template v-else>
-            <button type="button" @click="copyAuthDiagnostic">Скопировать журнал</button>
-            <button type="button" @click="disableAuthDiagnostic">Отключить и удалить журнал</button>
-        </template>
-        <p v-if="authDiagnosticStatus" role="status">{{ authDiagnosticStatus }}</p>
-        <textarea v-if="authDiagnosticExport" :value="authDiagnosticExport" readonly rows="6" aria-label="Журнал диагностики"></textarea>
-    </details>
 </template>
 
 <script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
-import {
-    androidPwaDiagnosticActive, exportAndroidPwaDiagnostic, isAndroidPwa,
-    startAndroidPwaDiagnostic, stopAndroidPwaDiagnostic, traceAndroidPwaAuth,
-} from './authRecovery.js';
+import { androidPwaDiagnosticActive, traceAndroidPwaAuth } from './authRecovery.js';
 import {
     getSupabase, loadUser, readStoredSession, avatarUrl, initials, loadCart, removeCartItem, cartTotal, signOutUser, checkoutCart,
 } from './headerAccount.js';
@@ -171,52 +158,11 @@ const open = ref(null);          // 'cart' | 'acct' | null
 const stuck = ref(false);
 const user = ref(null);
 const guestConfirmed = ref(false);
-const authDiagnosticActive = ref(androidPwaDiagnosticActive());
-if (authDiagnosticActive.value) {
+if (androidPwaDiagnosticActive()) {
     watch([user, guestConfirmed], ([account, guest]) => {
         traceAndroidPwaAuth('header', { view: account ? 'account' : guest ? 'sign-in' : 'restoring' });
     }, { immediate: true, flush: 'post' });
 }
-const showAuthDiagnostic = ref(authDiagnosticActive.value || (
-    isAndroidPwa() && new URLSearchParams(location.search).get('mg-auth-diagnostic') === '1'
-));
-const authDiagnosticExport = ref('');
-const authDiagnosticStatus = ref('');
-
-function enableAuthDiagnostic() {
-    authDiagnosticActive.value = startAndroidPwaDiagnostic();
-    authDiagnosticStatus.value = authDiagnosticActive.value
-        ? 'Диагностика включена. Полностью закройте PWA перед проверкой.'
-        : 'Не удалось сохранить настройки диагностики.';
-}
-
-async function copyAuthDiagnostic() {
-    authDiagnosticActive.value = androidPwaDiagnosticActive();
-    if (!authDiagnosticActive.value) {
-        authDiagnosticExport.value = '';
-        authDiagnosticStatus.value = 'Срок диагностики истёк.';
-        return;
-    }
-    authDiagnosticExport.value = exportAndroidPwaDiagnostic();
-    try {
-        await navigator.clipboard.writeText(authDiagnosticExport.value);
-        authDiagnosticStatus.value = 'Журнал скопирован.';
-    } catch {
-        authDiagnosticStatus.value = 'Выделите и скопируйте текст вручную.';
-    }
-}
-
-function disableAuthDiagnostic() {
-    try {
-        stopAndroidPwaDiagnostic();
-        authDiagnosticActive.value = false;
-        showAuthDiagnostic.value = false;
-        authDiagnosticExport.value = '';
-    } catch {
-        authDiagnosticStatus.value = 'Не удалось удалить локальный журнал.';
-    }
-}
-
 const avatar = ref('');
 const cart = ref([]);
 const busy = ref(false);

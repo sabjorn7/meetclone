@@ -100,15 +100,42 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
     event.notification.close();
-    const url = (event.notification.data && event.notification.data.url) || '/streams';
+    const target = (event.notification.data && event.notification.data.url) || '/streams';
+    // Абсолютный same-origin URL: в установленном PWA navigate()/openWindow() надёжнее работают
+    // с полным адресом, а не с относительным путём.
+    let url;
+    try { url = new URL(target, self.location.origin).href; }
+    catch (e) { url = new URL('/streams', self.location.origin).href; }
+
     event.waitUntil((async () => {
-        try {
-            const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-            for (const c of all) {
-                if ('focus' in c) { try { await c.navigate(url); } catch (e) { /* ignore */ } return c.focus(); }
+        const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+
+        // Окно уже показывает нужный URL — просто фокусируем (без перезагрузки SPA).
+        for (const c of all) {
+            if (c.url === url && 'focus' in c) {
+                const focused = await c.focus();
+                if (focused) return focused;
             }
-            return self.clients.openWindow(url);
-        } catch (e) { return self.clients.openWindow('/streams'); }
+        }
+
+        // Есть открытое окно приложения. Сначала focus() — он требует transient activation от клика
+        // по уведомлению, а navigate() — нет. Прежний порядок navigate→focus расходовал activation
+        // на навигацию, поэтому focus() падал с InvalidAccessError и приложение не поднималось.
+        for (const c of all) {
+            if ('focus' in c) {
+                let focused = null;
+                try { focused = await c.focus(); } catch (e) { /* фокус не удался — пробуем другое окно */ }
+                if (!focused) continue;
+                if ('navigate' in c) {
+                    try { await c.navigate(url); } catch (e) { /* best-effort: окно уже сфокусировано */ }
+                }
+                return focused;
+            }
+        }
+
+        // Фокусируемого окна нет (приложение закрыто/выгружено) — поднимаем установленное PWA
+        // по целевому URL (на Android openWindow переиспользует standalone-окно и выполняет переход).
+        return self.clients.openWindow(url);
     })());
 });
 

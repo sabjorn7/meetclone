@@ -40,7 +40,7 @@
                 </div>
             </div>
         </section>
-        <header v-else class="pd-hero">
+        <header v-else-if="!activeChat" class="pd-hero">
             <div class="pd-wrap">
                 <h1 class="pd-hero__title" data-reveal>Чаты</h1>
                 <p class="pd-hero__sub" data-reveal>Личные сообщения и группы с преподавателями и участниками сообщества.</p>
@@ -57,7 +57,7 @@
             <div class="pd-wrap">
                 <div class="pd-chat" data-reveal>
                     <!-- ── LEFT: search + new group + my chats ─────────── -->
-                    <aside class="pd-chat__side">
+                    <aside class="pd-chat__side" :class="{ 'is-hidden': !!activeChat }">
                         <label class="pd-search">
                             <svg viewBox="0 0 24 24" class="pd-ic" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
                             <input v-model="searchQ" type="search" placeholder="Найти пользователя" aria-label="Найти пользователя" @input="onSearch" />
@@ -106,9 +106,12 @@
                     </aside>
 
                     <!-- ── RIGHT: active thread ────────────────────── -->
-                    <div class="pd-chat__main">
+                    <div class="pd-chat__main" :class="{ 'is-hidden': !activeChat }">
                         <template v-if="activeChat">
                             <div class="pd-thread__head">
+                                <button class="pd-thread__back" type="button" aria-label="Назад к чатам" @click="closeActive">
+                                    <svg viewBox="0 0 24 24" class="pd-ic" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+                                </button>
                                 <template v-if="isGroup(activeChat)">
                                     <GroupChatAvatar class="pd-thread__ava" :src="groupAvatarUrl(activeChat.avatar_path)" />
                                     <div class="pd-thread__titles">
@@ -253,6 +256,12 @@
                                             <span v-if="m.text" class="pd-msg__text"><ChatMessageText :text="m.text" /></span>
                                             <ChatLinkPreview v-if="m.text" :text="m.text" :mine="m.creator === myId" />
                                             <span class="pd-msg__time">{{ fmtTime(m.created_at) }}</span>
+                                            <span
+                                                v-if="m.creator === myId"
+                                                class="pd-msg__tick" :class="{ 'is-read': isRead(m) }"
+                                                :title="isRead(m) ? 'Прочитано' : 'Отправлено'"
+                                                :aria-label="isRead(m) ? 'Прочитано' : 'Отправлено'"
+                                            >{{ isRead(m) ? '✓✓' : '✓' }}</span>
                                         </div>
                                     </div>
                                     <div v-if="m.creator !== myId" class="pd-msg__mod">
@@ -382,6 +391,7 @@ import VoiceMessagePlayer from '@/_front/components/VoiceMessagePlayer.vue';
 import GroupChatAvatar from '@/_front/components/GroupChatAvatar.vue';
 import { encodeBlobToMp3 } from '@/_front/helpers/mp3Encode.js';
 import { chatInviteHref, chatInviteToken, isChatInviteHash } from '@/_front/helpers/chatInviteLink.js';
+import { isMessageRead } from '@/_front/helpers/chatReads.js';
 
 const DESCRIPTION_LIMIT = 500;
 const GROUP_AVATAR_BUCKET = 'profile';
@@ -389,6 +399,7 @@ const GROUP_AVATAR_LIMIT = 5 * 1024 * 1024;
 const GROUP_AVATAR_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 const CHAT_COLS = 'id, user_1, user_2, users, read, sort_date, is_group, title, creator, description, avatar_path';
 const MSG_COLS = 'id, chat, text, creator, created_at, attachment_url, attachment_type, attachment_name, attachment_size';
+const READ_COLS = 'chat_id, user_id, read_at';
 
 const route = useRoute();
 const myId = ref(null);
@@ -405,6 +416,7 @@ const inviteJoining = ref(false);
 const inviteShare = ref(null);
 const activeInvite = computed(() => inviteShare.value?.chatId === activeChat.value?.id ? inviteShare.value : null);
 const messages = ref([]);
+const reads = ref({});          // user_id -> read_at (водяной знак «прочитано») для активного чата
 const text = ref('');
 
 // UGC moderation (Apple 1.2): blocked users' messages are hidden; per-message report/block menu.
@@ -482,6 +494,7 @@ function onEnter(e) { if (isTouch) return; e.preventDefault(); send(); }
 let sb = null;
 let msgChannel = null;   // per-active-chat messages stream
 let chatsChannel = null; // list reorder + unread + membership
+let readsChannel = null; // per-active-chat read watermarks (chat_reads)
 let searchTimer = null;
 let pickTimer = null;
 
@@ -507,6 +520,7 @@ function members(c) { return (c?.users || []).map((id) => usersById.value[id]).f
 function isUnread(chat) { return !!chat && Array.isArray(chat.read) && !chat.read.includes(myId.value); }
 function senderName(m) { return usersById.value[m.creator]?.Name || 'Участник'; }
 function showSender(m) { return isGroup(activeChat.value); }
+function isRead(m) { return isMessageRead(m, activeChat.value, reads.value, myId.value); }
 function senderHref(m) { return typeof m.creator === 'string' && m.creator ? `/profile_page?user=${encodeURIComponent(m.creator)}` : undefined; }
 // creator can remove anyone but self via this button-set; anyone can remove (leave) themselves.
 function canRemove(c, uid) { return uid === myId.value ? true : isCreator(c); }
@@ -645,12 +659,19 @@ async function afterOpen(chat) {
     if (isGroup(chat)) ensureUsers(chat.users || []).catch(() => {});   // resolve member names/photos
     await loadMessages(chat.id);
     subscribeMessages(chat.id);
+    subscribeReads(chat.id);
     markRead(chat);
 }
 
 async function loadMessages(chatId) {
-    const { data } = await sb.from('messages').select(MSG_COLS).eq('chat', chatId).order('created_at', { ascending: true });
+    const [{ data }, { data: readRows }] = await Promise.all([
+        sb.from('messages').select(MSG_COLS).eq('chat', chatId).order('created_at', { ascending: true }),
+        sb.from('chat_reads').select(READ_COLS).eq('chat_id', chatId),
+    ]);
     messages.value = data || [];
+    const map = {};
+    for (const r of (readRows || [])) if (r.user_id) map[r.user_id] = r.read_at;
+    reads.value = map;
     // resolve any senders not yet known (former members etc.) so group sender labels render
     ensureUsers([...new Set((data || []).map((m) => m.creator))]).catch(() => {});
     scrollBottom();
@@ -661,7 +682,13 @@ async function markRead(chat) {
     if (!chat || isUnread(chat) === false) return;
     const read = [...new Set([...(chat.read || []), myId.value])];
     patchChat(chat.id, { read });
-    await sb.from('chats').update({ read }).eq('id', chat.id);
+    // по-сообщению: обновляем СВОЙ водяной знак read_at; отправители увидят «прочитано» через realtime
+    const now = new Date().toISOString();
+    reads.value = { ...reads.value, [myId.value]: now };
+    await Promise.all([
+        sb.from('chats').update({ read }).eq('id', chat.id),
+        sb.from('chat_reads').upsert({ chat_id: chat.id, user_id: myId.value, read_at: now }, { onConflict: 'chat_id,user_id' }),
+    ]);
 }
 
 async function send() {
@@ -1067,7 +1094,8 @@ async function deleteActiveChat() {
 function closeMgmt() { mgmtOpen.value = false; renaming.value = false; descriptionEdit.value = null; confirmAction.value = null; }
 function closeActive() {
     if (msgChannel) { try { sb.removeChannel(msgChannel); } catch (e) { /* noop */ } msgChannel = null; }
-    activeChat.value = null; messages.value = []; closeMgmt();
+    if (readsChannel) { try { sb.removeChannel(readsChannel); } catch (e) { /* noop */ } readsChannel = null; }
+    activeChat.value = null; messages.value = []; reads.value = {}; closeMgmt();
 }
 
 /* ── realtime ───────────────────────────────────────────────────────────── */
@@ -1084,6 +1112,22 @@ function subscribeMessages(chatId) {
             if (m.creator !== myId.value) markRead(activeChat.value);
         })
         .subscribe();
+}
+function subscribeReads(chatId) {
+    if (readsChannel) { try { sb.removeChannel(readsChannel); } catch (e) { /* noop */ } }
+    readsChannel = sb.channel('cd-reads-' + chatId)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_reads', filter: `chat_id=eq.${chatId}` }, (payload) => {
+            const r = payload.new || payload.old;
+            if (!r) return;
+            if (payload.eventType === 'DELETE') {
+                const next = { ...reads.value };
+                delete next[r.user_id];
+                reads.value = next;
+            } else {
+                reads.value = { ...reads.value, [r.user_id]: r.read_at };
+            }
+        })
+        .subscribe((status) => { /* не фатально: если таблица ещё не создана, чат работает как раньше */ });
 }
 function subscribeChats() {
     chatsChannel = sb.channel('cd-chats')
@@ -1238,6 +1282,9 @@ function ensureFonts() {
 /* ── Thread ─────────────────────────────────────────────────────────────── */
 .pd-chat__main { display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
 .pd-thread__head { display: flex; align-items: center; gap: 12px; padding: 16px 22px; border-bottom: 1px solid var(--line); font-weight: 700; font-size: 1.05rem; flex: none; }
+.pd-thread__back { display: none; place-items: center; width: 40px; height: 40px; flex: none; border: none; background: none; color: var(--ink); cursor: pointer; border-radius: 50%; }
+.pd-thread__back .pd-ic { width: 24px; height: 24px; }
+.pd-thread__back:active { background: var(--bg-tint); }
 .pd-thread__ava { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; flex: none; }
 .pd-thread__ava--i { display: grid; place-items: center; background: var(--blue-tint); color: var(--blue-ink); font-weight: 700; font-size: 0.85rem; }
 .pd-thread__titles { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
@@ -1310,6 +1357,8 @@ a.pd-msg__sender:hover { text-decoration: underline; }
 .pd-msg.is-mine .pd-msg__text :deep(.pd-msg__link) { color: #fff; }
 .pd-msg__time { display: block; margin-top: 3px; text-align: right; font-size: 0.72rem; color: var(--ink-3); }
 .pd-msg.is-mine .pd-msg__time { color: rgba(255, 255, 255, 0.75); }
+.pd-msg__tick { display: inline-block; margin-left: 4px; font-weight: 700; letter-spacing: -1px; color: rgba(255, 255, 255, 0.7); }
+.pd-msg__tick.is-read { color: #b6ecff; }
 
 /* per-message report/block menu (others' messages only) */
 .pd-msg__mod { position: relative; align-self: flex-end; margin-bottom: 2px; flex: none; }
@@ -1384,9 +1433,15 @@ a.pd-msg__sender:hover { text-decoration: underline; }
 /* ── Responsive ─────────────────────────────────────────────────────────── */
 @media (max-width: 860px) {
     .pd-wrap { padding-inline: 22px; }
-    .pd-chat { grid-template-columns: 1fr; height: auto; }
-    .pd-chat__side { max-height: 320px; }
-    /* bounded height with internal scroll so the thread doesn't stretch the whole page down */
-    .pd-chat__main { height: 70dvh; min-height: 400px; }
+    /* на мобильном чат занимает всю ширину — messenger-режим «список → диалог» */
+    .pd-section .pd-wrap { padding-inline: 0; }
+    .pd-section { padding: 0; }
+    .pd-chat { grid-template-columns: 1fr; gap: 0; height: calc(100dvh - 120px); min-height: 540px; }
+    .pd-chat__side { height: 100%; max-height: none; border: none; border-radius: 0; }
+    .pd-chat__main { height: 100%; min-height: 0; border: none; border-radius: 0; }
+    .pd-chat__side.is-hidden,
+    .pd-chat__main.is-hidden { display: none; }
+    .pd-thread__back { display: grid; }
+    .pd-thread__head { padding: 10px 14px; }
 }
 </style>

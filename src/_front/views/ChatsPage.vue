@@ -255,13 +255,12 @@
                                             </a>
                                             <span v-if="m.text" class="pd-msg__text"><ChatMessageText :text="m.text" /></span>
                                             <ChatLinkPreview v-if="m.text" :text="m.text" :mine="m.creator === myId" />
-                                            <span class="pd-msg__time">{{ fmtTime(m.created_at) }}</span>
-                                            <span
+                                            <span class="pd-msg__time">{{ fmtTime(m.created_at) }}<span
                                                 v-if="m.creator === myId"
                                                 class="pd-msg__tick" :class="{ 'is-read': isRead(m) }"
                                                 :title="isRead(m) ? 'Прочитано' : 'Отправлено'"
                                                 :aria-label="isRead(m) ? 'Прочитано' : 'Отправлено'"
-                                            >{{ isRead(m) ? '✓✓' : '✓' }}</span>
+                                            >{{ isRead(m) ? '✓✓' : '✓' }}</span></span>
                                         </div>
                                     </div>
                                     <div v-if="m.creator !== myId" class="pd-msg__mod">
@@ -1357,7 +1356,7 @@ a.pd-msg__sender:hover { text-decoration: underline; }
 .pd-msg.is-mine .pd-msg__text :deep(.pd-msg__link) { color: #fff; }
 .pd-msg__time { display: block; margin-top: 3px; text-align: right; font-size: 0.72rem; color: var(--ink-3); }
 .pd-msg.is-mine .pd-msg__time { color: rgba(255, 255, 255, 0.75); }
-.pd-msg__tick { display: inline-block; margin-left: 4px; font-weight: 700; letter-spacing: -1px; color: rgba(255, 255, 255, 0.7); }
+.pd-msg__tick { margin-left: 4px; font-weight: 700; letter-spacing: -0.06em; color: rgba(255, 255, 255, 0.7); }
 .pd-msg__tick.is-read { color: #b6ecff; }
 
 /* per-message report/block menu (others' messages only) */

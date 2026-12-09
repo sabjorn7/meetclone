@@ -536,7 +536,7 @@ const notice = ref('');
 const error = ref('');
 const creds = ref(null);
 const maskKey = ref(false);
-const form = ref({ title: '', description: '', scheduledAt: '', kind: 'free', visibility: 'public', video_quality: 'hd', price: null, months: 3, format: 'solo', chat: false, recording: false, cover_url: '' });
+const form = ref({ title: '', description: '', scheduledAt: '', kind: 'free', visibility: 'public', video_quality: 'hd', price: null, months: 3, format: 'multi', chat: false, recording: false, cover_url: '' });
 const shareMsg = ref('');
 const linkFallback = ref('');
 const unlistedEnabled = ref(false);
@@ -1147,7 +1147,7 @@ watch([hasAccess, accessResolved], ([access, resolved]) => {
 // ---------- create / author actions ----------
 function cancelForm() {
     showForm.value = false;
-    form.value = { title: '', description: '', scheduledAt: '', kind: 'free', visibility: 'public', video_quality: 'hd', price: null, months: 3, format: 'solo', chat: false, recording: false, cover_url: '' };
+    form.value = { title: '', description: '', scheduledAt: '', kind: 'free', visibility: 'public', video_quality: 'hd', price: null, months: 3, format: 'multi', chat: false, recording: false, cover_url: '' };
     error.value = '';
     coverError.value = '';
 }

@@ -8,13 +8,12 @@
         <p v-if="checking" class="sp-note" role="status">Проверяем доступность Full HD…</p>
         <p v-if="fullHdEnabled" class="sp-note" role="status">Фактическое качество зависит от камеры, сети и PeerTube. Одновременно доступен один эфир Full HD.</p>
         <p class="sp-note">{{ modelValue === 'full_hd' ? 'Для стабильного интернета, качественных камер и демонстрации мелких деталей.' : 'Для нестабильного интернета и устройств с ограниченной производительностью.' }}</p>
-        <p v-if="solo" class="sp-note">Для OBS настройте такое же разрешение в программе. Внешний источник MeetGuru автоматически не перенастраивает.</p>
         <p v-if="!fullHdEnabled" class="sp-note">Full HD сейчас отключён. Доступен профиль HD.</p>
         <p v-if="live" class="sp-note" role="status">Изменение применится при следующем запуске. Текущий эфир продолжится с прежним качеством.</p>
     </div>
 </template>
 <script setup>
-defineProps({ modelValue: String, id: { type: String, required: true }, live: Boolean, solo: Boolean, fullHdEnabled: Boolean, checking: Boolean });
+defineProps({ modelValue: String, id: { type: String, required: true }, live: Boolean, fullHdEnabled: Boolean, checking: Boolean });
 defineEmits(['update:modelValue']);
 </script>
 <style scoped>

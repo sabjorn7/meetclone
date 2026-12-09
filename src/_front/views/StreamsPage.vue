@@ -210,8 +210,8 @@
                         <div class="sp-field">
                             <span>Формат эфира</span>
                             <div class="sp-radio-row">
-                                <label class="sp-radio"><input type="radio" value="solo" v-model="form.format" /> Через сторонний сервис (OBS и др.)</label>
                                 <label class="sp-radio"><input type="radio" value="multi" v-model="form.format" /> Через платформу</label>
+                                <label class="sp-radio"><input type="radio" value="solo" v-model="form.format" /> Через сторонний сервис (OBS и др.)</label>
                             </div>
                             <p class="sp-note">
                                 {{ form.format === 'multi'
@@ -219,7 +219,7 @@
                                     : 'Эфир из вашего OBS или другого RTMP-энкодера. Один ведущий.' }}
                             </p>
                         </div>
-                        <StreamQualityField :full-hd-enabled="fullHdEnabled" id="stream-create-quality" v-model="form.video_quality" :solo="form.format === 'solo'" />
+                        <StreamQualityField :full-hd-enabled="fullHdEnabled" id="stream-create-quality" v-model="form.video_quality" />
                         <div class="sp-field">
                             <span>Доступ</span>
                             <div class="sp-radio-row">
@@ -443,7 +443,7 @@
                         <span class="pd-field__lb">Дата и время эфира <span class="sp-optional">(необязательно)</span></span>
                         <input v-model="editForm.scheduledAt" class="pd-input" type="datetime-local" />
                     </label>
-                    <StreamQualityField :full-hd-enabled="editFullHdAllowed" :checking="editQualityChecking" id="stream-edit-quality" v-model="editForm.video_quality" :live="manageStream.status === 'live'" :solo="manageStream.mode !== 'multi'" />
+                    <StreamQualityField :full-hd-enabled="editFullHdAllowed" :checking="editQualityChecking" id="stream-edit-quality" v-model="editForm.video_quality" :live="manageStream.status === 'live'" />
                     <p v-if="editError" class="sp-note sp-note-err">{{ editError }}</p>
                 </div>
                 <div class="pd-dialog__foot">

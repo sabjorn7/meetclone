@@ -210,13 +210,13 @@
                         <div class="sp-field">
                             <span>Формат эфира</span>
                             <div class="sp-radio-row">
-                                <label class="sp-radio"><input type="radio" value="solo" v-model="form.format" /> Один ведущий</label>
-                                <label class="sp-radio"><input type="radio" value="multi" v-model="form.format" /> Со-ведущие</label>
+                                <label class="sp-radio"><input type="radio" value="solo" v-model="form.format" /> Через сторонний сервис (OBS и др.)</label>
+                                <label class="sp-radio"><input type="radio" value="multi" v-model="form.format" /> Через платформу</label>
                             </div>
                             <p class="sp-note">
                                 {{ form.format === 'multi'
-                                    ? 'Несколько ведущих в одном кадре. Приглашение и запуск — на странице эфира.'
-                                    : 'Классический эфир: камера телефона или OBS, один ведущий.' }}
+                                    ? 'Камера и экран прямо в браузере; можно позвать со-ведущих. Запуск — на странице эфира.'
+                                    : 'Эфир из вашего OBS или другого RTMP-энкодера. Один ведущий.' }}
                             </p>
                         </div>
                         <StreamQualityField :full-hd-enabled="fullHdEnabled" id="stream-create-quality" v-model="form.video_quality" :solo="form.format === 'solo'" />

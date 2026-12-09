@@ -604,7 +604,7 @@ const discountError = ref('');
 const discountConfirm = ref(null); // 'apply' | 'remove' | null
 
 // ── Phase 1: metadata create / edit / delete (no money) ──────────────────────
-const CATEGORIES = ['Запись семинара', 'Онлайн-курс'];
+const CATEGORIES = ['Запись семинара', 'Онлайн-курс', 'Трансляция'];
 const DURATIONS = [{ v: 0, label: 'Бессрочный' }, { v: 6, label: '6 мес.' }, { v: 12, label: '12 мес.' }];
 // A course's content (text, price, lessons, videos, materials, cover) is editable only in these statuses
 // (WeWeb's status.weigth == 'edit'). Опубликовано / На модерации lock editing — unpublish first to edit.
@@ -754,11 +754,14 @@ async function load() {
     // depend on it; the token has expired in practice). Fire-and-forget; upload also heals lazily.
     getUploadToken(sb).catch(() => { /* healed lazily on first upload otherwise */ });
 
-    const [{ data: cs }, { data: fs }] = await Promise.all([
+    const [{ data: cs }, { data: fs }, { data: ss }] = await Promise.all([
         sb.from('course').select(COLS).eq('owner', myId.value).order('created_at', { ascending: false }).limit(2000),
         sb.from('course_folders').select('id, title, priority').eq('creator', myId.value).order('priority', { ascending: true }),
+        // Backing courses are payment vehicles, not real courses — never show them in manage.
+        sb.from('streams').select('backing_course_id').eq('author', myId.value),
     ]);
-    courses.value = cs || [];
+    const backingIds = new Set((ss || []).map((s) => s.backing_course_id).filter(Boolean));
+    courses.value = (cs || []).filter((c) => !backingIds.has(c.id));
     folders.value = fs || [];
 
     loading.value = false;

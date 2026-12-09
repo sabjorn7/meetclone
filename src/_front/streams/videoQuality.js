@@ -1,7 +1,7 @@
 // Shared, dependency-free profile contract. Capture is a request, never a measured result.
 export const VIDEO_QUALITY_PROFILES = Object.freeze({
-    hd: Object.freeze({ id: 'hd', label: 'HD (720p)', width: 1280, height: 720, fps: 30, cameraBitrate: 1_700_000, egressBitrate: 3_000_000, egressPreset: 'H264_720P_30' }),
-    full_hd: Object.freeze({ id: 'full_hd', label: 'Full HD (1080p)', width: 1920, height: 1080, fps: 30, cameraBitrate: 50_000_000, egressBitrate: 4_500_000, egressPreset: 'H264_1080P_30' }),
+    hd: Object.freeze({ id: 'hd', label: 'HD (720p)', width: 1280, height: 720, fps: 30, cameraBitrate: 1_700_000, screenShareBitrate: 3_000_000, egressBitrate: 3_000_000, egressPreset: 'H264_720P_30' }),
+    full_hd: Object.freeze({ id: 'full_hd', label: 'Full HD (1080p)', width: 1920, height: 1080, fps: 30, cameraBitrate: 50_000_000, screenShareBitrate: 8_000_000, egressBitrate: 4_500_000, egressPreset: 'H264_1080P_30' }),
 });
 export function videoProfile(value) {
     if (value == null) return VIDEO_QUALITY_PROFILES.hd;
@@ -20,7 +20,7 @@ export function roomVideoOptions(value) {
                 { width: 320, height: 180, encoding: { maxBitrate: 160_000, maxFramerate: 20 } },
                 { width: p.width / 2, height: p.height / 2, encoding: { maxBitrate: p.id === 'hd' ? 450_000 : 800_000, maxFramerate: p.id === 'hd' ? 20 : 25 } },
             ],
-            screenShareEncoding: { maxBitrate: p.egressBitrate, maxFramerate: 30 },
+            screenShareEncoding: { maxBitrate: p.screenShareBitrate, maxFramerate: 30 },
         },
     };
 }

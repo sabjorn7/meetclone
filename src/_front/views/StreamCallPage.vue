@@ -680,7 +680,10 @@ async function toggleScreenShare() {
         // if the user cancels or denies it rejects → no-op. Stopping via the browser's own "Stop
         // sharing" bar fires LocalTrackUnpublished → syncParticipants resets screenSharing.
         const p = videoProfile(captureQuality.value);
-        await r.localParticipant.setScreenShareEnabled(!screenSharing.value, { resolution: { width: p.width, height: p.height, frameRate: p.fps } });
+        await r.localParticipant.setScreenShareEnabled(!screenSharing.value, {
+            resolution: { width: p.width, height: p.height, frameRate: p.fps },
+            contentHint: 'detail',
+        });
     } catch {
         /* picker cancelled / permission denied */
     }

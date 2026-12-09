@@ -604,7 +604,7 @@ const discountError = ref('');
 const discountConfirm = ref(null); // 'apply' | 'remove' | null
 
 // ── Phase 1: metadata create / edit / delete (no money) ──────────────────────
-const CATEGORIES = ['Запись семинара', 'Онлайн-курс', 'Трансляция'];
+const CATEGORIES = ['Запись семинара', 'Онлайн-курс', 'Трансляции'];
 const DURATIONS = [{ v: 0, label: 'Бессрочный' }, { v: 6, label: '6 мес.' }, { v: 12, label: '12 мес.' }];
 // A course's content (text, price, lessons, videos, materials, cover) is editable only in these statuses
 // (WeWeb's status.weigth == 'edit'). Опубликовано / На модерации lock editing — unpublish first to edit.

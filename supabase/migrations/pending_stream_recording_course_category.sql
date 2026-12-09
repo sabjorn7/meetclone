@@ -1,5 +1,5 @@
--- Recording course category → 'Трансляция' (catalog filter tag).
--- Recording courses are published to the catalog after the stream ends; tag them 'Трансляция'
+-- Recording course category → 'Трансляции' (catalog filter tag).
+-- Recording courses are published to the catalog after the stream ends; tag them 'Трансляции'
 -- so they appear under that filter. The payment backing course stays unchanged (hidden from manage).
 
 create or replace function public.tg_stream_create_recording_course()
@@ -10,8 +10,8 @@ begin
     return NEW;
   end if;
   insert into public.course (owner, "Title", "Free", "Buy", "Price", "DurationLong", "Category", "ModStatus")
-  values (NEW.author, coalesce(NEW.title, 'Трансляция') || ' — запись',
-          false, true, coalesce(NEW.price, 0), 0, 'Трансляция', 'Черновик')
+  values (NEW.author, coalesce(NEW.title, 'Трансляции') || ' — запись',
+          false, true, coalesce(NEW.price, 0), 0, 'Трансляции', 'Черновик')
   returning id into v_course;
   NEW.recording_course := v_course;
   return NEW;
@@ -19,7 +19,7 @@ end $$;
 
 -- Backfill already-created recording courses (only those linked from a stream).
 update public.course c
-set "Category" = 'Трансляция'
+set "Category" = 'Трансляции'
 from public.streams s
 where s.recording_course = c.id
-  and c."Category" is distinct from 'Трансляция';
+  and c."Category" is distinct from 'Трансляции';

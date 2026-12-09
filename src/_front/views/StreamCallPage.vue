@@ -201,6 +201,17 @@
                         <path d="M16 3.13a4 4 0 0 1 0 7.75" />
                     </svg>
                 </button>
+                <button
+                    v-if="isOwner"
+                    class="lkc-ctrl lkc-ctrl--danger"
+                    :disabled="ending"
+                    :title="ending ? 'Завершение…' : 'Завершить эфир'"
+                    @click="endBroadcast"
+                >
+                    <svg class="lkc-ic" viewBox="0 0 24 24" aria-hidden="true">
+                        <rect x="6" y="6" width="12" height="12" rx="2" />
+                    </svg>
+                </button>
                 <button class="lkc-ctrl lkc-ctrl--danger" title="Выйти" @click="leave">
                     <svg class="lkc-ic" viewBox="0 0 24 24" aria-hidden="true">
                         <line x1="18" y1="6" x2="6" y2="18" />
@@ -231,7 +242,7 @@ import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount, markRaw }
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router';
 import { DisconnectReason, Room, RoomEvent, Track } from 'livekit-client';
 
-import { getLiveToken, inviteCohost, removeCohost, LiveApiError } from '@/_front/streams/liveApi.js';
+import { getLiveToken, stopLive, inviteCohost, removeCohost, LiveApiError } from '@/_front/streams/liveApi.js';
 import { listCohosts } from '@/_front/streams/cohosts.js';
 import { fetchStreamChatRows, countNewChatMessages } from '@/_front/streams/streamChat.js';
 import { readStoredSession, authCookieUser } from '@/_front/chrome/headerAccount.js';
@@ -265,6 +276,7 @@ const micOn = ref(true);
 const camOn = ref(true);
 const screenSharing = ref(false); // is THIS device sharing its screen
 const userWantsCamera = ref(true); // intent — survives the background camera suspend
+const ending = ref(false); // owner pressed «Завершить эфир» (stop egress + leave)
 
 // Only phones/tablets suspend the camera when the tab is hidden (the OS suspends capture anyway and
 // it saves battery/data). On a desktop presenter, hiding/alt-tabbing the tab must NOT stop the
@@ -1065,6 +1077,21 @@ function leave() {
     leaving = true;
     teardownRoom();
     router.push(streamId ? `/streams?stream=${streamId}` : '/streams');
+}
+
+// Owner only: stop the egress (ends the live, keeps the replay) then leave to the stream list.
+async function endBroadcast() {
+    if (ending.value || !room.value) return;
+    ending.value = true;
+    try {
+        await stopLive(supa(), streamId);
+        leaving = true;
+        teardownRoom();
+        router.push('/streams');
+    } catch (e) {
+        errorMsg.value = e.message || 'Не удалось завершить эфир.';
+        ending.value = false;
+    }
 }
 
 // Roster (owner)

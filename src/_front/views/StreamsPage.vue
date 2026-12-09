@@ -868,6 +868,7 @@ async function startMulti() {
     try {
         await startLive(supa(), detail.value.id);
         await loadDetail(detail.value.id); // refresh status/ids
+        syncListStatus(detail.value.id, 'live');
         enterCall();
     } catch (e) {
         if (e instanceof LiveApiError && e.code === 'already_live') enterCall();
@@ -883,11 +884,19 @@ async function endMulti() {
     try {
         await stopLive(supa(), detail.value.id);
         await loadDetail(detail.value.id);
+        syncListStatus(detail.value.id, 'ended');
     } catch (e) {
         error.value = e.message || 'Не удалось завершить эфир.';
     } finally {
         liveBusy.value = false;
     }
+}
+
+// Keep the list rows in sync after a multi-host start/stop — the detail refresh doesn't touch
+// `myStreams`/`listItems`, so without this the list shows a stale «В эфире» until a full reload.
+function syncListStatus(id, status) {
+    for (const s of myStreams.value) if (s.id === id) s.status = status;
+    for (const s of listItems.value) if (s.id === id) s.status = status;
 }
 
 async function inviteCohostWeb() {

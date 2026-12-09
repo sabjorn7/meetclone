@@ -180,6 +180,18 @@
                     </svg>
                     <span v-if="chatUnread > 0" class="lkc-ctrl__badge">{{ chatUnread > 9 ? '9+' : chatUnread }}</span>
                 </button>
+                <button
+                    v-if="canPictureInPicture"
+                    class="lkc-ctrl"
+                    :class="{ on: pipOpen }"
+                    :title="pipOpen ? 'Закрыть плавающее окно' : 'Плавающее окно (я + чат)'"
+                    @click="togglePip"
+                >
+                    <svg class="lkc-ic" viewBox="0 0 24 24" aria-hidden="true">
+                        <rect x="2" y="5" width="14" height="14" rx="2" />
+                        <path d="M16 14h5v3a2 2 0 0 1-2 2h-3z" />
+                    </svg>
+                </button>
 
                 <button v-if="isOwner" class="lkc-ctrl" title="Со-ведущие" @click="toggleRoster">
                     <svg class="lkc-ic" viewBox="0 0 24 24" aria-hidden="true">
@@ -215,7 +227,7 @@
 </template>
 
 <script setup>
-import { ref, shallowRef, computed, onMounted, onBeforeUnmount, markRaw } from 'vue';
+import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount, markRaw } from 'vue';
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router';
 import { DisconnectReason, Room, RoomEvent, Track } from 'livekit-client';
 
@@ -499,6 +511,250 @@ function stopChatPoll() {
 function onChatVisibility() {
     if (document.visibilityState === 'visible' && chatTimer) loadStreamChat();
 }
+
+/* ── Floating self-view + chat (Picture-in-Picture) ─────────────────────── */
+// Document Picture-in-Picture (Chromium) shows an always-on-top OS window with the presenter's
+// camera and the viewer chat — visible even while sharing a fullscreen slide deck. Other browsers
+// fall back to classic video PiP (camera only, no chat).
+const docPipSupported = typeof window !== 'undefined' && !!window.documentPictureInPicture?.requestWindow;
+const videoPipSupported = typeof document !== 'undefined' && typeof document.createElement === 'function'
+    && typeof document.createElement('video').requestPictureInPicture === 'function';
+const canPictureInPicture = computed(() => docPipSupported || videoPipSupported);
+const pipOpen = ref(false);
+let pipDocPip = false;
+let pipClosing = false;
+let pipWindow = null;
+let pipVideo = null;
+let pipFeed = null;
+let pipInput = null;
+let pipSendBtn = null;
+
+const PIP_CSS = `
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #0b0f1a; color: #fff; font-family: 'Raleway', system-ui, sans-serif; }
+  .pip-root { display: flex; flex-direction: column; height: 100vh; }
+  .pip-cam { flex: 0 0 auto; aspect-ratio: 16 / 9; background: #000; position: relative; }
+  .pip-video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); display: block; }
+  .pip-cam__empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: rgba(255,255,255,.55); font-size: 13px; }
+  .pip-chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .pip-chat__head { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-bottom: 1px solid rgba(255,255,255,.1); font-weight: 700; }
+  #pip-close { background: none; border: none; color: #fff; font-size: 16px; cursor: pointer; }
+  .pip-feed { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .pip-muted { color: rgba(255,255,255,.5); font-size: 13px; text-align: center; margin: auto; }
+  .pip-msg { display: flex; gap: 6px; align-items: flex-start; }
+  .pip-msg.mine { flex-direction: row-reverse; }
+  .pip-ava { width: 24px; height: 24px; border-radius: 50%; background: #2a3458; flex: none; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; overflow: hidden; }
+  .pip-ava img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .pip-body { background: rgba(255,255,255,.08); border-radius: 10px; padding: 5px 8px; max-width: 78%; }
+  .pip-msg.mine .pip-body { background: #2563eb; }
+  .pip-meta { display: flex; gap: 6px; font-size: 11px; color: rgba(255,255,255,.7); margin-bottom: 1px; }
+  .pip-meta span:last-child { color: rgba(255,255,255,.45); }
+  .pip-text { font-size: 13px; line-height: 1.3; word-break: break-word; white-space: pre-wrap; }
+  .pip-composer { display: flex; gap: 6px; padding: 10px 12px; border-top: 1px solid rgba(255,255,255,.1); }
+  #pip-input { flex: 1; min-width: 0; resize: none; border-radius: 8px; border: none; padding: 8px 10px; background: rgba(255,255,255,.1); color: #fff; font: inherit; max-height: 100px; }
+  #pip-send { flex: none; width: 36px; border-radius: 8px; border: none; background: #2563eb; color: #fff; cursor: pointer; font-size: 15px; }
+`;
+
+function localCameraTrack() {
+    return room.value?.localParticipant.getTrackPublication(Track.Source.Camera)?.track || null;
+}
+
+function safeAvatar(url) {
+    return typeof url === 'string' && /^(https?:|data:image\/)/i.test(url) ? url : '';
+}
+
+function attachPipCamera(container) {
+    const track = localCameraTrack();
+    const mst = track?.mediaStreamTrack;
+    if (!mst) return false;
+    const video = document.createElement('video');
+    video.autoplay = true;
+    video.muted = true;
+    video.playsInline = true;
+    video.className = 'pip-video';
+    video.srcObject = new MediaStream([mst]);
+    container.appendChild(video);
+    video.play().catch(() => {});
+    pipVideo = video;
+    return true;
+}
+
+function renderPipChat() {
+    if (!pipFeed) return;
+    pipFeed.textContent = '';
+    const rows = chatMessages.value;
+    if (!rows.length) {
+        const empty = document.createElement('div');
+        empty.className = 'pip-muted';
+        empty.textContent = 'Сообщений пока нет.';
+        pipFeed.appendChild(empty);
+        return;
+    }
+    for (const m of rows) {
+        const row = document.createElement('div');
+        row.className = 'pip-msg' + (m.owner === myUid ? ' mine' : '');
+        const ava = document.createElement('div');
+        ava.className = 'pip-ava';
+        const photo = safeAvatar(m.authorUser?.Photo);
+        if (photo) {
+            const img = document.createElement('img');
+            img.src = photo;
+            img.alt = '';
+            ava.appendChild(img);
+        } else {
+            ava.textContent = ((m.authorUser?.Name) || '?').slice(0, 1).toUpperCase();
+        }
+        const body = document.createElement('div');
+        body.className = 'pip-body';
+        const meta = document.createElement('div');
+        meta.className = 'pip-meta';
+        const name = document.createElement('span');
+        name.textContent = m.authorUser?.Name || 'Пользователь';
+        const time = document.createElement('span');
+        time.textContent = msgTime(m.created_at);
+        meta.append(name, time);
+        const text = document.createElement('div');
+        text.className = 'pip-text';
+        text.textContent = m.text || '';
+        body.append(meta, text);
+        row.append(ava, body);
+        pipFeed.appendChild(row);
+    }
+    pipFeed.scrollTop = pipFeed.scrollHeight;
+}
+
+async function sendPipChat() {
+    if (!pipInput || chatSending.value) return;
+    const text = pipInput.value.trim();
+    if (!text || !myUid) return;
+    chatSending.value = true;
+    try {
+        await postChatMessage(streamId, myUid, text);
+        pipInput.value = '';
+        await loadStreamChat({ scroll: true });
+    } catch {
+        if (pipSendBtn) {
+            const prev = pipSendBtn.textContent;
+            pipSendBtn.textContent = '!';
+            setTimeout(() => { pipSendBtn.textContent = prev; }, 1500);
+        }
+    } finally {
+        chatSending.value = false;
+    }
+}
+
+function refreshPipCamera() {
+    if (!pipDocPip || !pipWindow) return;
+    const cam = pipWindow.document.getElementById('pip-cam');
+    if (!cam) return;
+    if (pipVideo) { try { pipVideo.remove(); } catch { /* ignore */ } pipVideo = null; }
+    const ok = attachPipCamera(cam);
+    const empty = cam.querySelector('.pip-cam__empty');
+    if (empty) empty.style.display = ok ? 'none' : 'flex';
+}
+
+function closePip() {
+    if (pipClosing) return;
+    pipClosing = true;
+    const wasDocPip = pipDocPip;
+    const win = pipWindow;
+    const video = pipVideo;
+    pipDocPip = false;
+    pipWindow = null;
+    pipVideo = null;
+    pipFeed = null;
+    pipInput = null;
+    pipSendBtn = null;
+    pipOpen.value = false;
+    if (wasDocPip && win) {
+        try { win.close(); } catch { /* ignore */ }
+    } else if (video) {
+        try { if (document.pictureInPictureElement === video) document.exitPictureInPicture(); } catch { /* ignore */ }
+        try { video.remove(); } catch { /* ignore */ }
+    }
+    pipClosing = false;
+}
+
+async function openClassicPip() {
+    const track = localCameraTrack();
+    const mst = track?.mediaStreamTrack;
+    if (!mst) return;
+    const video = document.createElement('video');
+    video.autoplay = true;
+    video.muted = true;
+    video.playsInline = true;
+    video.srcObject = new MediaStream([mst]);
+    video.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none;';
+    document.body.appendChild(video);
+    pipVideo = video;
+    video.addEventListener('leavepictureinpicture', () => {
+        try { video.remove(); } catch { /* ignore */ }
+        if (pipVideo === video) pipVideo = null;
+        pipOpen.value = false;
+    });
+    try {
+        await video.play();
+        await video.requestPictureInPicture();
+        pipOpen.value = true;
+    } catch {
+        try { video.remove(); } catch { /* ignore */ }
+        pipVideo = null;
+        pipOpen.value = false;
+    }
+}
+
+async function openPip() {
+    if (pipOpen.value) return;
+    if (docPipSupported) {
+        let win;
+        try {
+            win = await window.documentPictureInPicture.requestWindow({ width: 340, height: 560 });
+        } catch {
+            return openClassicPip();
+        }
+        pipDocPip = true;
+        pipWindow = win;
+        const d = win.document;
+        d.title = 'Эфир';
+        const style = d.createElement('style');
+        style.textContent = PIP_CSS;
+        d.head.appendChild(style);
+        d.body.innerHTML = `
+            <div class="pip-root">
+                <div class="pip-cam" id="pip-cam"><div class="pip-cam__empty">Камера выключена</div></div>
+                <div class="pip-chat">
+                    <div class="pip-chat__head"><span>Чат эфира</span><button id="pip-close" title="Закрыть">✕</button></div>
+                    <div class="pip-feed" id="pip-feed"></div>
+                    <div class="pip-composer"><textarea id="pip-input" rows="1" placeholder="Написать в чат…"></textarea><button id="pip-send">➤</button></div>
+                </div>
+            </div>`;
+        const cam = d.getElementById('pip-cam');
+        const ok = attachPipCamera(cam);
+        cam.querySelector('.pip-cam__empty').style.display = ok ? 'none' : 'flex';
+        pipFeed = d.getElementById('pip-feed');
+        pipInput = d.getElementById('pip-input');
+        pipSendBtn = d.getElementById('pip-send');
+        renderPipChat();
+        pipInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendPipChat(); }
+        });
+        pipSendBtn.addEventListener('click', sendPipChat);
+        d.getElementById('pip-close').addEventListener('click', closePip);
+        win.addEventListener('pagehide', () => { if (pipWindow === win) closePip(); });
+        pipOpen.value = true;
+        return;
+    }
+    await openClassicPip();
+}
+
+function togglePip() {
+    if (pipOpen.value) closePip();
+    else openPip().catch(() => {});
+}
+
+watch(() => chatMessages.value, () => { if (pipDocPip && pipFeed) renderPipChat(); });
+watch(camOn, () => { if (pipDocPip && pipWindow) refreshPipCamera(); });
 
 function onVisibility() {
     const r = room.value;
@@ -860,6 +1116,7 @@ function statusLabel(c) {
 // Teardown — shared by unmount / route-leave. beforeunload only best-effort disconnects.
 function teardownRoom() {
     stopPresentation();
+    closePip();
     const r = room.value;
     if (r) {
         try {

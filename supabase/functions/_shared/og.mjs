@@ -16,7 +16,10 @@ export const SUPABASE_ANON_KEY =
     'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.ewogICAgInJvbGUiOiAiYW5vbiIsCiAgICAiaXNzIjogInN1cGFiYXNlIiwKICAgICJpYXQiOiAxNzQ1NDQyMDAwLAogICAgImV4cCI6IDE5MDMyMDg0MDAKfQ.6o8FlA2X8jsM4lUKF1mqKSC-v_GX5iE0dY20b6x8bnw';
 export const PEERTUBE_ORIGIN = 'https://video.meetgu.ru';
 
-export const DEFAULT_IMAGE = `${SITE_ORIGIN}/images/favicon.png`;
+// Social-preview default image. Telegram requires >=300x200, VK >=537x240, so
+// the old 200x200 favicon was silently rejected by both and previews had no
+// image. public/images/og-default.png is 1200x630.
+export const DEFAULT_IMAGE = `${SITE_ORIGIN}/images/og-default.png`;
 export const DEFAULT_TITLE = 'МитГуру — моя страница';
 export const DEFAULT_DESC =
     'Ваши курсы, прогресс обучения и последние материалы на платформе МитГуру.';
@@ -79,6 +82,7 @@ export function articleSeo(a, origin = SITE_ORIGIN) {
         desc: truncate(stripHtml(a.Content)),
         image: a.Image || DEFAULT_IMAGE,
         url: `${origin}/articles/${a.slug}`,
+        type: 'article',
     };
 }
 
@@ -88,11 +92,12 @@ export async function courseSeo(c, origin = SITE_ORIGIN) {
         desc: truncate(c.Decription || ''), // note: DB column is misspelled "Decription"
         image: await resolveCourseImage(c.video_id),
         url: `${origin}/course/${c.slug}`,
+        type: 'website',
     };
 }
 
 export function defaultSeo(origin = SITE_ORIGIN) {
-    return { title: DEFAULT_TITLE, desc: DEFAULT_DESC, image: DEFAULT_IMAGE, url: origin };
+    return { title: DEFAULT_TITLE, desc: DEFAULT_DESC, image: DEFAULT_IMAGE, url: origin, type: 'website' };
 }
 
 // Events HAVE a cover image (events.cover_url, an absolute Storage URL) — unlike
@@ -103,6 +108,7 @@ export function eventSeo(e, origin = SITE_ORIGIN) {
         desc: truncate(e.description || ''),
         image: e.cover_url || DEFAULT_IMAGE,
         url: `${origin}/event/${e.slug}`,
+        type: 'website',
     };
 }
 
@@ -111,7 +117,15 @@ export function fillTemplate(template, seo) {
         .replaceAll('__SEO_TITLE__', escapeHtml(seo.title))
         .replaceAll('__SEO_DESC__', escapeHtml(seo.desc))
         .replaceAll('__SEO_IMAGE__', escapeHtml(seo.image))
-        .replaceAll('__SEO_URL__', escapeHtml(seo.url));
+        .replaceAll('__SEO_URL__', escapeHtml(seo.url))
+        .replace(
+            '<meta property="og:type" content="website" />',
+            `<meta property="og:type" content="${escapeHtml(seo.type || 'website')}" />`
+        )
+        .replace(
+            /<meta property="og:url" content="([^"]*)" \/>/,
+            '<meta property="og:url" content="$1" />\n        <link rel="canonical" href="$1" />'
+        );
 }
 
 // --- runtime (by-slug) PostgREST lookups, used by the edge function ---------

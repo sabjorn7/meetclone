@@ -562,4 +562,46 @@ router.afterEach((to, from, failure) => {
 });
 /* wwFront:end */
 
+// Hand-added (outside the WeWeb-managed wwFront block): keep the tab title in
+// sync with the active route. WeWeb pages set their own title via wwPage.vue;
+// the custom Vue overrides below mostly don't, so SPA navigation (e.g. Курсы →
+// Мероприятия → Трансляции) left the tab on the previous page's title.
+// Dynamic pages (course/article/profile/my_courses) get a sensible default here
+// and overwrite it from real data once loaded.
+const ROUTE_TITLES = {
+    home: 'МитГуру — моя страница',
+    'all-course': 'Курсы по кинезиологии — МитГуру',
+    course: 'Курс — МитГуру',
+    'course-demo': 'Курс — МитГуру',
+    article: 'Статья — МитГуру',
+    articles: 'Статьи о кинезиологии — МитГуру',
+    users: 'Сообщество кинезиологов — МитГуру',
+    clubs: 'Клубы и подписка — МитГуру',
+    chats: 'Чаты — МитГуру',
+    faq: 'FAQ — МитГуру',
+    'about-meet': 'О платформе — МитГуру',
+    'profile-page': 'Профиль — МитГуру',
+    'profile-demo': 'Профиль — МитГуру',
+    profile: 'Профиль — МитГуру',
+    login: 'Вход — МитГуру',
+    registration: 'Регистрация — МитГуру',
+    welcome: 'Добро пожаловать — МитГуру',
+    my_courses: 'Мои курсы — МитГуру',
+    my_finanse: 'Финансы — МитГуру',
+    'my-finanse-demo': 'Финансы — МитГуру',
+    courses_manage: 'Управление курсами — МитГуру',
+    articles_manage: 'Управление статьями — МитГуру',
+    dashboard: 'Дашборд — МитГуру',
+    streams: 'Трансляции — МитГуру',
+    'streams-call': 'Эфир — МитГуру',
+    events: 'Мероприятия — МитГуру',
+    'event-detail': 'Мероприятие — МитГуру',
+    'events-manage': 'Управление мероприятиями — МитГуру',
+};
+
+router.beforeEach((to) => {
+    const title = ROUTE_TITLES[to.name];
+    if (title) document.title = title;
+});
+
 export default router;

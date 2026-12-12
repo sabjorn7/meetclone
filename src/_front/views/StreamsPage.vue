@@ -813,6 +813,7 @@ async function loadDetail(id) {
     try {
         detail.value = await getStreamById(supa(), id, streamLinkKey(route.hash));
         if (!detail.value) return; // "Эфир не найден" is rendered by the empty-detail branch
+        document.title = `${detail.value.title} — МитГуру`;
 
         // 1) Chat feed FIRST — independent of auth + video metadata, so messages arrive in ~40ms.
         //    Visibility is still gated by hasAccess in the template; here we only populate the data.

@@ -17,7 +17,7 @@ export default {
             label: { en: 'Image', fr: 'Image' },
             type: 'Image',
             bindable: true,
-            defaultValue: 'https://cdn.weweb.app/public/images/no_image_selected.png',
+            defaultValue: '/vendor/weweb.app/public/images/no_image_selected.png',
         },
         objectFit: {
             label: {

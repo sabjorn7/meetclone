@@ -182,6 +182,42 @@
                 </template>
             </section>
 
+            <!-- LIVE: Баланс -->
+            <section v-else-if="active === 'balance'" class="dash-panel">
+                <div v-if="balanceLoading" class="panel-empty" style="height:160px">Загрузка…</div>
+                <template v-else>
+                    <div class="dash-subkpis">
+                        <div class="skpi"><span class="skpi__n">{{ fmtRub(balanceTotals.total) }}</span><span class="skpi__l">Всего на балансах</span></div>
+                        <div class="skpi"><span class="skpi__n">{{ fmt(balance.rows.length) }}</span><span class="skpi__l">Авторов</span></div>
+                        <div class="skpi"><span class="skpi__n">{{ fmt(balanceTotals.speakers) }}</span><span class="skpi__l">Спикеров</span></div>
+                        <div class="skpi"><span class="skpi__n">{{ fmt(balanceTotals.schools) }}</span><span class="skpi__l">Учебных заведений</span></div>
+                    </div>
+
+                    <div class="panel-head">
+                        <h2>Балансы авторов</h2>
+                        <span class="panel-note">текущий остаток к выплате · сортировка по убыванию</span>
+                    </div>
+                    <div class="dash-search"><input v-model="balance.search" type="search" placeholder="Поиск по имени" /></div>
+                    <div v-if="!balanceFiltered.length" class="panel-empty" style="height:120px">Авторов с балансом нет</div>
+                    <div v-else class="dash-tablewrap">
+                        <table class="dash-table">
+                            <thead>
+                                <tr><th>Автор</th><th>Роль</th><th class="num">Комиссия</th><th class="num">Баланс</th></tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="a in balanceFiltered" :key="a.id">
+                                    <td>{{ a.Name || '—' }}</td>
+                                    <td><span class="role-badge" :class="roleCls(a.role)">{{ a.role }}</span></td>
+                                    <td class="num muted">{{ a.authorCommission ?? 100 }}%</td>
+                                    <td class="num strong">{{ fmtRub(a.Ammount) }}</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <p class="dash-foot">Баланс — поле пользователя; списывается при одобрении заявки на вывод. Заявки и реквизиты — на странице модерации.</p>
+                </template>
+            </section>
+
             <!-- Placeholders for later phases -->
             <section v-else class="dash-panel dash-panel--soon">
                 <div class="soon">
@@ -239,6 +275,7 @@ const TABS = [
     { key: 'users', label: 'Пользователи', phase: 2, soon: '' },
     { key: 'content', label: 'Курсы и мероприятия', phase: 3, soon: 'Сколько создано и продано, самые популярные курсы и мероприятия, черновики против опубликованных.' },
     { key: 'moder', label: 'Чаты и модерация', phase: 4, soon: 'Динамика жалоб (stream_reports), активные чаты и объём сообщений.' },
+    { key: 'balance', label: 'Баланс', phase: 5, soon: '' },
 ];
 const active = ref('money');
 const activeTab = computed(() => TABS.find((t) => t.key === active.value) || TABS[0]);
@@ -283,6 +320,21 @@ const contentKey = ref('');
 const content = reactive({
     total: 0, published: 0, drafts: 0, statuses: [],
     createdInRange: 0, topEnroll: [], topRevenue: [],
+});
+const balanceLoading = ref(false);
+const balance = reactive({ rows: [], search: '' });
+const balanceFiltered = computed(() => {
+    const q = balance.search.trim().toLowerCase();
+    return q ? balance.rows.filter((a) => (a.Name || '').toLowerCase().includes(q)) : balance.rows;
+});
+const balanceTotals = computed(() => {
+    let total = 0, speakers = 0, schools = 0;
+    for (const a of balance.rows) {
+        total += Number(a.Ammount) || 0;
+        if (a.role === 'Спикер') speakers += 1;
+        else if (a.role === 'Учебное заведение') schools += 1;
+    }
+    return { total, speakers, schools };
 });
 // Course ModStatus -> colour + badge class. Extras fall back to the "draft" grey.
 const STATUS_META = {
@@ -399,6 +451,17 @@ async function loadContent() {
     } catch (e) { console.warn('loadContent failed', e); }
     contentLoading.value = false;
 }
+// Current balance snapshot for authors (Спикер / Учебное заведение). Read-only.
+async function loadBalance() {
+    balanceLoading.value = true;
+    try {
+        const { data } = await sb.from('users')
+            .select('id,"Name",role,"authorCommission","Ammount"')
+            .in('role', ['Спикер', 'Учебное заведение']);
+        balance.rows = (data || []).sort((a, b) => (Number(b.Ammount) || 0) - (Number(a.Ammount) || 0));
+    } catch (e) { console.warn('loadBalance failed', e); balance.rows = []; }
+    balanceLoading.value = false;
+}
 async function reload() {
     await loadRegistrations();
     await loadDelta();
@@ -415,6 +478,7 @@ async function loadStatics() {
 watch(active, (t) => {
     if (t === 'money' && moneyKey.value !== rangeKey()) loadMoney();
     if (t === 'content' && contentKey.value !== rangeKey()) loadContent();
+    if (t === 'balance') loadBalance();
 });
 
 /* ---------- gate + boot ---------- */
@@ -500,6 +564,9 @@ const statusCls = (s) => STATUS_META[s]?.cls || 'draft';
 .dash-table .num { text-align: right; white-space: nowrap; }
 .dash-table .strong { font-weight: 700; }
 .dash-table .muted { color: #8a94a6; }
+.dash-search { margin-bottom: 12px; }
+.dash-search input { width: 100%; max-width: 360px; height: 36px; border: 1px solid #e1e5ea; border-radius: 9px; padding: 0 12px; font: inherit; color: #1b1f27; background: #fff; }
+.dash-search input:focus { outline: none; border-color: #5495f3; }
 .role-badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .role-badge.edu { background: #f0eafe; color: #7c4dff; }
 .role-badge.speaker { background: #eaf2ff; color: #3d7ce0; }

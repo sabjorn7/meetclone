@@ -218,7 +218,7 @@ import { certNumber, certDate, downloadCertificatePdf, certFilename } from '@/_f
 const PEERTUBE = 'https://video.meetgu.ru';
 // Постепенное включение нативного VOD-плеера: % залогиненных (ТОЛЬКО iOS/Safari), стабильный бакет по user_id.
 // 0 = выключить нативный плеер для всех (кроме явного ?vod=1); 100 = всем iOS/Safari. Общий рубильник фичи.
-const VOD_ROLLOUT_PCT = 50;
+const VOD_ROLLOUT_PCT = 100;
 const route = useRoute();
 let sb = null;
 
